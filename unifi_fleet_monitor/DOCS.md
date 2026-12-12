@@ -1,0 +1,74 @@
+# UniFi Fleet Monitor
+
+Always-on, **read-only** monitor for Butcher IT's UniFi client sites. It checks every console in the
+UniFi Site Manager every few minutes and alerts by phone push, Teams, email and text when something
+breaks, then again when it's fixed. It never changes anything in UniFi.
+
+## What it checks
+
+Every `poll_minutes` (all consoles, including ones Butcher IT is only an admin on):
+
+| Check | Alerts when | Level |
+|---|---|---|
+| Console offline | a console loses its UniFi cloud connection. If every console at the site is down it says **SITE DOWN** (router, internet or power); if another console there is still up, it says the console itself has the problem | critical |
+| Device offline | a switch, access point, bridge, camera... reports offline | warning |
+| App not running | Network, Protect, Access or Talk stops running | critical (Network/Protect) |
+| Main internet down | the main line's port is down; says whether the site is on its backup | critical |
+
+Every `deep_poll_minutes` (consoles Butcher IT owns):
+
+| Check | Alerts when | Level |
+|---|---|---|
+| Gateway memory | above `gateway_memory_pct` (default 95%) | warning |
+| UPS on battery / battery low | a UniFi UPS switches to battery / drops below 50% | critical / warning |
+| Recording disabled / drive unhealthy | Protect recording off, a drive not healthy or with bad sectors | critical |
+| Protect crash | Protect restarts after an unclean shutdown | warning |
+
+A problem must be seen several polls in a row before it alerts (see `confirm_polls` in rules.yaml),
+alerts **once**, and sends a **Resolved** message with how long it lasted. Every confirmed problem is
+kept in a permanent history (`/data/monitor.db`) for the monthly reports.
+
+Problems that already exist when the monitor first starts are listed once in a "monitor is running"
+message and aren't alerted until they clear and come back.
+
+## Setup
+
+1. **Site Manager API key**: paste it into `site_manager_api_key` (unifi.ui.com → API). Read-only use.
+2. **Phone push**: in Home Assistant, Developer tools → Actions, find your phone's
+   `notify.mobile_app_...` action and put its name in `ha_notify_services` (e.g. `mobile_app_ryans_iphone`).
+   Critical alerts use iOS critical alerts / Android alarm channel, so they sound even on silent.
+3. **Teams**: in the Teams channel, ⋯ → Workflows → "Post to a channel when a webhook request is
+   received". Copy the URL into `teams_webhook_url`.
+4. **Email**: SMTP details for the sending mailbox (`smtp_host`, `smtp_port` 587 or 465,
+   `smtp_username`, `smtp_password`, `email_from`) and the recipients in `email_to`
+   (e.g. support@butcheritsolutions.com). Microsoft 365 needs SMTP AUTH allowed for that mailbox,
+   or use another SMTP service (e.g. Brevo).
+5. **Text messages**: a Twilio account: `twilio_account_sid`, `twilio_auth_token`, `twilio_from`
+   (your Twilio number, +1...) and `sms_to` (+1...).
+6. **Dead man's switch**: create a check on healthchecks.io (period 5 min, grace 10 min, email to
+   support@) and paste its ping URL into `healthchecks_url`. If the Mac mini, the home internet or
+   this add-on stops, Healthchecks emails you.
+7. Start the add-on and watch the Log tab. Set `dry_run: true` first to see what would be sent.
+
+`critical_channels` / `warning_channels` choose where each level goes. A daily summary goes to email
+and Teams at `daily_digest_hour`.
+
+## Site rules (known, intentional conditions)
+
+Set in the Configuration tab, one entry per line ("Console name" matches any console whose name
+contains the text):
+
+| Option | Format | Use |
+|---|---|---|
+| `suppress` | `Console name \| Device name` | a device that's offline on purpose |
+| `min_outage_minutes` | `Console name \| 30` | a site with known short outages: alert only past that many minutes |
+| `primary_wan` | `Console name \| WAN` | which WAN is the main internet line, when its failover priority says otherwise |
+| `gateway_memory_limits` | `Console name \| 95` | gateway memory alert limit for that site (%) |
+
+Advanced: a `rules.yaml` in `/addon_configs/<id>_unifi_fleet_monitor/` (same format as
+`rules.default.yaml`) is merged on top, e.g. to change `confirm_polls`.
+
+## Home Assistant sensor
+
+`sensor.unifi_fleet_monitor` = number of open alerted problems, with the list in its attributes.
+Add it to a dashboard (e.g. an Entities or Markdown card).

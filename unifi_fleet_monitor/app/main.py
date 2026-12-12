@@ -1,0 +1,211 @@
+"""UniFi Fleet Monitor: main loop.
+
+Every poll_minutes: fast checks (all consoles). Every deep_poll_minutes: deep checks (owned consoles).
+A problem must be seen `confirm_polls` times in a row (and last `min_minutes` for that site) before it
+alerts, alerts once, and sends a "resolved" message after two clean polls. Every confirmed problem is
+kept in the incident history. Read-only towards UniFi.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from alerts import Alerter  # noqa: E402
+from api import ApiError, AuthError, SiteManager  # noqa: E402
+from checks import Condition, deep_checks, fast_checks, local  # noqa: E402
+from rules import Rules  # noqa: E402
+from store import Store  # noqa: E402
+
+log = logging.getLogger("monitor")
+
+
+def fmt_dur(s: float) -> str:
+    s = int(s)
+    if s < 120:
+        return f"{s // 60 or 1} min" if s >= 60 else "under a minute"
+    if s < 7200:
+        return f"{s // 60} min"
+    if s < 172800:
+        return f"{s // 3600} h {s % 3600 // 60} min"
+    return f"{s // 86400} days {s % 86400 // 3600} h"
+
+
+class Monitor:
+    def __init__(self, opts: dict, data_dir: Path, config_dir: Path, default_rules: Path, key: str):
+        self.o = opts
+        self.api = SiteManager(key)
+        self.store = Store(data_dir / "monitor.db")
+        self.rules = Rules.load(config_dir, default_rules, opts)
+        self.alerter = Alerter(opts)
+        self.hosts: list = []
+        self.devices = 0
+        self.api_fail = 0
+        self.baseline = not self.store.get_meta("initialized", False)
+
+    # ----------------------------------------------------------------- engine
+    def process(self, conds: list[Condition], families_ok: set[str], now: float) -> None:
+        seen = set()
+        for c in conds:
+            seen.add(c.key)
+            row = self.store.upsert(c, now)
+            if row["alerted"]:
+                continue
+            confirmed = row["polls"] >= self.rules.confirm(c.check)
+            long_enough = now - row["first_seen"] >= self.rules.min_minutes(c.check, c.console) * 60
+            if confirmed and long_enough:
+                if self.baseline:
+                    self.store.mark_alerted(c.key, now, 2)   # existed before the monitor started: no page
+                else:
+                    self.store.mark_alerted(c.key, now, 1)
+                    self.alerter.send(c.severity, c.title,
+                                      f"{c.detail}\nFirst seen {local(row['first_seen'])}.")
+        for row in self.store.conditions():
+            if row["key"] in seen or row["family"] not in families_ok:
+                continue
+            if self.store.mark_clear(row["key"]) < 2:
+                continue
+            confirmed = row["polls"] >= self.rules.confirm(row["check_name"])
+            if row["alerted"] == 1:
+                self.alerter.send("resolved", f"Resolved: {row['title']}",
+                                  f"Back to normal at {local(now)}; lasted about {fmt_dur(now - row['first_seen'])} "
+                                  f"(from {local(row['first_seen'])}).",
+                                  channels=self.alerter.channels_for(row["severity"]))
+            self.store.resolve(row, now, record=confirmed)
+        self.store.commit()
+
+    def events(self, events, now: float) -> None:
+        for e in events:
+            if self.baseline:
+                continue
+            self.alerter.send(e.severity, e.title, e.detail)
+            self.store.add_incident(e.key, e.check, e.console, None, e.severity, e.title, e.detail, e.time, e.time, 1)
+        self.store.commit()
+
+    # ----------------------------------------------------------------- cycles
+    def fast(self) -> None:
+        now = time.time()
+        try:
+            res = fast_checks(self.api, self.rules, self.store)
+        except AuthError as e:
+            self.api_fail += 1
+            self.process([Condition("monitor:auth", "monitor", "monitor", "Monitor", "critical",
+                                    "Fleet monitor: Site Manager API key rejected",
+                                    f"The API refused the key ({e}). Nothing is being monitored until the key in "
+                                    "the add-on settings is fixed.")], {"monitor"}, now)
+            self.alerter.heartbeat(False, "API key rejected")
+            return
+        except (ApiError, OSError) as e:
+            self.api_fail += 1
+            log.warning("Site Manager unreachable (%s), attempt %d", e, self.api_fail)
+            conds = []
+            if self.api_fail >= 3:
+                conds.append(Condition("monitor:api", "monitor", "monitor", "Monitor", "warning",
+                                       "Fleet monitor can't reach the UniFi Site Manager",
+                                       f"The last {self.api_fail} checks failed ({e}). Site status is unknown."))
+            self.process(conds, {"monitor"}, now)
+            self.alerter.heartbeat(False, str(e)[:200])
+            return
+        self.api_fail = 0
+        self.hosts, self.devices = res.hosts, res.device_count
+        self.process(res.conditions, {"fast", "monitor"}, now)
+        self.alerter.heartbeat(True)
+        self.update_sensor(now)
+        log.info("Checked %d consoles, %d devices: %d problems open", len(self.hosts), self.devices,
+                 sum(1 for r in self.store.conditions() if r["alerted"]))
+
+    def deep(self) -> None:
+        if not self.hosts:
+            return
+        now = time.time()
+        conds, events, ok = deep_checks(self.api, self.rules, self.store, self.hosts,
+                                        int(self.o.get("deep_poll_minutes") or 5) * 60)
+        self.process(conds, ok, now)
+        self.events(events, now)
+
+    def finish_baseline(self) -> None:
+        if not self.baseline:
+            return
+        rows = [r for r in self.store.conditions() if r["alerted"]]
+        lines = [f"- {r['title']}" for r in rows]
+        self.alerter.send("info", "UniFi Fleet Monitor is running",
+                          f"Watching {len(self.hosts)} consoles and {self.devices} devices. "
+                          + (f"{len(rows)} problems already existed and won't be alerted until they clear "
+                             f"and come back:\n" + "\n".join(lines) if rows else "No existing problems."))
+        self.store.set_meta("initialized", True)
+        self.baseline = False
+
+    def update_sensor(self, now: float) -> None:
+        rows = [r for r in self.store.conditions() if r["alerted"]]
+        self.alerter.ha_sensor(sum(1 for r in rows if r["alerted"] == 1), {
+            "friendly_name": "UniFi Fleet Monitor", "icon": "mdi:lan-check",
+            "consoles": len(self.hosts), "devices": self.devices, "last_check": local(now),
+            "problems": [{"site": r["console"], "problem": r["title"], "severity": r["severity"],
+                          "since": local(r["first_seen"]), "pre_existing": r["alerted"] == 2} for r in rows]})
+
+    def digest(self) -> None:
+        now = time.time()
+        open_rows = sorted(self.store.conditions(), key=lambda r: r["first_seen"])
+        inc = self.store.incidents_since(now - 86400)
+        lines = ["Open problems:"] + ([f"- {r['title']} (since {local(r['first_seen'])})" for r in open_rows]
+                                      or ["- none"])
+        lines += ["", "Last 24 hours:"] + ([f"- {local(i['started'])}: {i['title']} "
+                                            f"({fmt_dur(i['ended'] - i['started']) if i['ended'] > i['started'] else 'event'})"
+                                            for i in inc] or ["- nothing"])
+        self.alerter.send("info", f"UniFi daily summary: {len(open_rows)} open, {len(inc)} in the last 24 h",
+                          "\n".join(lines), channels=[c for c in ("email", "teams") if c in
+                                                      (self.o.get("warning_channels") or ["email"])] or ["email"])
+
+    # ----------------------------------------------------------------- loop
+    def run(self, once: bool = False) -> None:
+        fast_s = int(self.o.get("poll_minutes") or 2) * 60
+        deep_s = int(self.o.get("deep_poll_minutes") or 5) * 60
+        next_fast = next_deep = 0.0
+        cycles = 0
+        while True:
+            now = time.time()
+            if now >= next_fast:
+                self.fast()
+                next_fast = now + fast_s
+                cycles += 1
+            if now >= next_deep and self.hosts:
+                try:
+                    self.deep()
+                except Exception:  # noqa: BLE001
+                    log.exception("deep checks failed")
+                next_deep = now + deep_s
+            # baseline: after enough polls to confirm existing problems, report them once
+            if self.baseline and cycles >= max(self.rules.confirm(c) for c in
+                                               ("console_offline", "device_offline", "app_down")):
+                self.finish_baseline()
+            hour = time.localtime().tm_hour
+            today = time.strftime("%Y-%m-%d")
+            if hour == int(self.o.get("daily_digest_hour", 7)) and self.store.get_meta("digest_day") != today:
+                self.store.set_meta("digest_day", today)
+                if not self.baseline:
+                    self.digest()
+            if once:
+                return
+            time.sleep(max(5, min(next_fast, next_deep) - time.time()))
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        datefmt="%Y-%m-%d %H:%M:%S")
+    opts = json.loads(Path("/data/options.json").read_text())
+    key = (opts.pop("site_manager_api_key", "") or "").strip()
+    if not key:
+        log.error("Set site_manager_api_key in the add-on configuration.")
+        while True:
+            time.sleep(3600)
+    here = Path(__file__).resolve().parent
+    Monitor(opts, Path("/data"), Path("/config"), here / "rules.default.yaml", key).run()
+
+
+if __name__ == "__main__":
+    main()

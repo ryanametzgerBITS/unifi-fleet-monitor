@@ -1,0 +1,81 @@
+name: UniFi Fleet Monitor
+version: "0.1.1"
+slug: unifi_fleet_monitor
+description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
+url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+homeassistant_api: true
+map:
+  - addon_config:rw
+options:
+  site_manager_api_key: ""
+  poll_minutes: 2
+  deep_poll_minutes: 5
+  healthchecks_url: ""
+  ha_notify_services: []
+  teams_webhook_url: ""
+  smtp_host: ""
+  smtp_port: 587
+  smtp_username: ""
+  smtp_password: ""
+  email_from: ""
+  email_to: []
+  twilio_account_sid: ""
+  twilio_auth_token: ""
+  twilio_from: ""
+  sms_to: []
+  critical_channels:
+    - push
+    - teams
+    - email
+    - sms
+  warning_channels:
+    - push
+    - teams
+    - email
+    - sms
+  daily_digest_hour: 7
+  dry_run: false
+  suppress: []
+  min_outage_minutes: []
+  primary_wan: []
+  gateway_memory_limits: []
+schema:
+  site_manager_api_key: password
+  poll_minutes: int(1,30)
+  deep_poll_minutes: int(2,60)
+  healthchecks_url: str?
+  ha_notify_services:
+    - str
+  teams_webhook_url: str?
+  smtp_host: str?
+  smtp_port: port
+  smtp_username: str?
+  smtp_password: password?
+  email_from: str?
+  email_to:
+    - str
+  twilio_account_sid: str?
+  twilio_auth_token: password?
+  twilio_from: str?
+  sms_to:
+    - str
+  critical_channels:
+    - list(push|teams|email|sms)
+  warning_channels:
+    - list(push|teams|email|sms)
+  daily_digest_hour: int(0,23)
+  dry_run: bool
+  suppress:
+    - str
+  min_outage_minutes:
+    - str
+  primary_wan:
+    - str
+  gateway_memory_limits:
+    - str

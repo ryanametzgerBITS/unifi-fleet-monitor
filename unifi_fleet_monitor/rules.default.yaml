@@ -1,0 +1,30 @@
+# UniFi Fleet Monitor: built-in defaults. Site-specific rules (devices that are offline on purpose,
+# per-site limits) go in the add-on's Configuration tab, so they stay on your Home Assistant box:
+#
+#   suppress:              "Console name | Device name"          never alert on that device going offline
+#   min_outage_minutes:    "Console name | 30"                    alert on outages there only after 30 min
+#   primary_wan:           "Console name | WAN"                   which WAN is the main internet line
+#   gateway_memory_limits: "Console name | 95"                    gateway memory alert limit (%)
+#
+# "Console name" matches any console whose name CONTAINS the text (case doesn't matter).
+# Advanced: a rules.yaml in the add-on's config folder (same format as this file) is merged on top.
+
+defaults:
+  gateway_memory_pct: 95        # alert when a gateway's memory is above this
+  # polls in a row a problem must be seen before alerting (one poll = poll_minutes)
+  confirm_polls:
+    console_offline: 2
+    device_offline: 3
+    app_down: 5
+    primary_wan_down: 2
+    gateway_memory: 3
+    ups_on_battery: 1
+    ups_battery_low: 2
+    recording_disabled: 2
+    drive_unhealthy: 1
+  # if this share of all consoles drop at once while their sites still answer,
+  # report one "UniFi cloud problem" alert instead of one per console
+  cloud_outage_share: 0.5
+
+suppress: []
+sites: []
