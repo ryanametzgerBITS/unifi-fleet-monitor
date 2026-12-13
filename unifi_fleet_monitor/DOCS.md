@@ -13,7 +13,7 @@ Every `poll_minutes` (all consoles, including ones Butcher IT is only an admin o
 | Console offline | a console loses its UniFi cloud connection. If every console at the site is down it says **SITE DOWN** (router, internet or power); if another console there is still up, it says the console itself has the problem | critical |
 | Device offline | a switch, access point, bridge, camera... reports offline | warning |
 | App not running | Network, Protect, Access or Talk stops running | critical (Network/Protect) |
-| Main internet down | the main line's port is down; says whether the site is on its backup | critical |
+| Main internet down | the main line's port is down, or the provider is dropping (UniFi reports downtime on that line); says whether the site is on its backup | critical |
 
 Every `deep_poll_minutes` (consoles Butcher IT owns):
 

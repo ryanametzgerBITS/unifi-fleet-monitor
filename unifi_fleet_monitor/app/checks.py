@@ -226,7 +226,8 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
                 f"The {APP_LABEL[app]} app reports state \"{c.get('state')}\" / \"{c.get('status')}\"."
                 + (" Cameras may not be recording." if app == "protect" else "")))
 
-    # 4. main internet line
+    # 4. main internet line: the port going down, OR the provider failing upstream while the port stays up
+    #    (Site Manager's per-line uptime for the current interval, and its 5-minute downtime buckets)
     for s in sites:
         hid = s.get("hostId")
         if hid in offline:
@@ -234,19 +235,33 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
         console = names.get(hid, "?")
         wans = (s.get("statistics") or {}).get("wans") or {}
         prim = _primary(wans, rules.primary_wan(console))
-        if not prim or (wans.get(prim) or {}).get("portUp") is not False:
+        if not prim:
+            continue
+        pw = wans.get(prim) or {}
+        port_down = pw.get("portUp") is False
+        recent = [i for i in pw.get("wanIssues") or [] if (i.get("index") or 0) * 300 >= now - 900]
+        down_buckets = [i for i in recent if i.get("wanDowntime")]
+        no_uptime = pw.get("wanUptime") is not None and pw.get("wanUptime") < 50
+        if not (port_down or down_buckets or no_uptime):
             continue
         if rules.suppressed("primary_wan_down", console):
             continue
-        pw = wans[prim]
         isp = ((pw.get("ispInfo") or {}).get("name")) or prim
         backups = [((w.get("ispInfo") or {}).get("name") or n) for n, w in wans.items()
-                   if n != prim and w.get("portUp") and w.get("ispInfo")]
+                   if n != prim and w.get("portUp") and w.get("ispInfo") and (w.get("wanUptime") or 0) >= 50]
+        if port_down:
+            why = f"{prim} ({isp}) reports its port down (cable, modem or router port)."
+        else:
+            lat = max([i.get("latencyMaxMs") or 0 for i in recent] or [0])
+            when = ", ".join(local(i["index"] * 300).split(", ")[-1] for i in down_buckets) or "now"
+            why = (f"{isp} is dropping: UniFi reports internet downtime on {prim} ({when})"
+                   + (f", with response times up to {lat} ms" if lat > 200 else "") + ". The router is up; "
+                   "the problem is the provider's line or modem.")
         res.conditions.append(Condition(
             f"primary_wan_down:{s.get('siteId')}", "primary_wan_down", "fast", console, "critical",
             f"{console}: main internet ({isp}) down" + (f", running on backup ({backups[0]})" if backups else ""),
-            f"{prim} ({isp}) reports its port down." + (" The site is still online through its backup line."
-                                                        if backups else " There's no working backup line.")))
+            why + (" The site is still online through its backup line." if backups else
+                   " There's no working backup line, so the site is offline while it lasts.")))
     res.summary = _summary(hosts, sites, groups, names, rules)
     res.ok = True
     return res

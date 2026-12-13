@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 (2026-12-12)
+- "Main internet down" now also catches the provider failing upstream while the router's port stays up
+  (Site Manager's per-line uptime and 5-minute downtime buckets), not only a port going down.
+
 ## 0.4.0 (2026-12-12)
 - No more silent "known problems": problems already broken when monitoring starts are real alerts, announced
   in the startup message. Problems kept silent by older versions are announced once after updating.
