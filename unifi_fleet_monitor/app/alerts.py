@@ -119,8 +119,9 @@ class Alerter:
 
     # --------------------------------------------------------------- monitor's own health
     def heartbeat(self, ok: bool, note: str = "") -> None:
+        # the check-in and the status sensor run in dry-run mode too: they aren't alerts
         url = (self.o.get("healthchecks_url") or "").rstrip("/")
-        if not url or self.dry:
+        if not url:
             return
         try:
             _post(url if ok else url + "/fail", note.encode()[:10000], {"Content-Type": "text/plain"}, timeout=10)
@@ -128,7 +129,7 @@ class Alerter:
             log.warning("Healthchecks ping failed: %s", type(e).__name__)
 
     def ha_sensor(self, state: int, attributes: dict) -> None:
-        if not self.ha_token or self.dry:
+        if not self.ha_token:
             return
         try:
             _post("http://supervisor/core/api/states/sensor.unifi_fleet_monitor",

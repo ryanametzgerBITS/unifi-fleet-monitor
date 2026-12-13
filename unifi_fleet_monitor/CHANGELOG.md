@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2 (2026-12-12)
+- The Healthchecks.io check-in and the Home Assistant sensor now also run in dry-run mode.
+
 ## 0.1.0 (2026-12-12)
 - First version: console, device, app and main-internet checks for all consoles; gateway memory, UPS,
   recording and drive checks plus Protect crash events for owned consoles.
