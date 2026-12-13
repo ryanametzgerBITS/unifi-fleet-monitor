@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.5 (2026-12-13)
+- Start-up log describes each secret setting (length, stray spaces, whether it looks like the right kind of key),
+  never the value, to catch a field changed by browser autofill or a bad paste.
+- Email: the SMTP username and password are trimmed before logging in.
+
 ## 0.9.4 (2026-12-13)
 - Atera: fixed "HTTP 403 Error 1010". Atera's Cloudflare blocks Python's default user agent; requests now send
   their own.

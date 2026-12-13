@@ -253,10 +253,37 @@ class Monitor:
             time.sleep(max(5, min(next_fast, next_deep, time.time() + 15) - time.time()))
 
 
+SECRET_HINTS = {   # field: (description of a good value, test)
+    "atera_api_key": ("usually 32 letters/digits", lambda v: len(v) == 32 and v.isalnum()),
+    "smtp_password": ("a Brevo SMTP key starting xsmtpsib-", lambda v: v.startswith("xsmtpsib-")),
+    "site_manager_api_key": ("about 32+ characters", lambda v: len(v) >= 30),
+    "report_api_token": ("set", lambda v: len(v) >= 16),
+    "twilio_auth_token": ("32 letters/digits", lambda v: len(v) == 32 and v.isalnum()),
+}
+
+
+def describe_secrets(opts: dict) -> None:
+    """Log the SHAPE of each secret (length, spaces, expected format), never the value, to spot a field that a
+    browser's password autofill or a bad paste changed."""
+    for k, (want, ok) in SECRET_HINTS.items():
+        raw = opts.get(k)
+        if not raw:
+            continue
+        v = str(raw)
+        notes = [f"{len(v.strip())} characters"]
+        if v != v.strip():
+            notes.append("has spaces/new lines around it (trimmed)")
+        if any(c.isspace() for c in v.strip()):
+            notes.append("HAS SPACES INSIDE")
+        notes.append("looks right" if ok(v.strip()) else f"DOESN'T LOOK RIGHT (expected {want})")
+        log.info("Setting %s: %s", k, ", ".join(notes))
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S")
     opts = json.loads(Path("/data/options.json").read_text())
+    describe_secrets(opts)
     key = (opts.pop("site_manager_api_key", "") or "").strip()
     if not key:
         log.error("Set site_manager_api_key in the add-on configuration.")

@@ -149,7 +149,7 @@ class Alerter:
             s.starttls(context=ctx)
         with s:
             if self.o.get("smtp_username"):
-                s.login(self.o["smtp_username"], self.o.get("smtp_password") or "")
+                s.login((self.o["smtp_username"] or "").strip(), (self.o.get("smtp_password") or "").strip())
             s.send_message(msg)
 
     def _sms(self, severity: str, head: str, body: str) -> None:
