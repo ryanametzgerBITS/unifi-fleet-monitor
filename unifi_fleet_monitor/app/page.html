@@ -48,6 +48,19 @@ footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
 .btn{flex:none;align-self:center;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;
   background:var(--accent);color:#fff}.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
 .btn[disabled]{opacity:.5;cursor:default}
+.click{cursor:pointer;font:inherit;color:inherit;text-align:left}button.tile{display:block}
+.tile.click:hover,.chip.click:hover,.banner.click:hover{outline:2px solid var(--accent);outline-offset:-2px}
+button.chip{border:0}a.lnk{color:inherit;text-decoration:none;border-bottom:1px dotted var(--muted)}a.lnk:hover{color:var(--accent)}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:10}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(480px,100%);background:var(--card);z-index:11;overflow:auto;
+  border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.18);padding:0 16px 24px}
+.dhead{position:sticky;top:0;background:var(--card);display:flex;justify-content:space-between;align-items:center;
+  padding:14px 0 10px;border-bottom:1px solid var(--line);margin-bottom:8px}.dhead h2{margin:0;font-size:17px;color:var(--fg);
+  text-transform:none;letter-spacing:0}
+#dbody h4{margin:16px 0 6px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.dl{list-style:none;margin:0;padding:0}.dl li{display:flex;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.dl li .t{flex:1}.dl li small{display:block;color:var(--muted)}
+details summary{cursor:pointer;color:var(--accent);margin:10px 0}
 .row.prop{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
 button.mini{border:1px solid var(--line);background:transparent;color:var(--accent);border-radius:6px;font-size:11px;
   padding:1px 7px;margin-left:4px;cursor:pointer}
@@ -68,6 +81,11 @@ button.mini{border:1px solid var(--line);background:transparent;color:var(--acce
   <h2>Actions</h2><div class="wrap" id="actions"></div>
   <footer id="foot"></footer>
 </main>
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden aria-modal="true" role="dialog" aria-labelledby="dtitle">
+  <div class="dhead"><h2 id="dtitle"></h2><button class="btn ghost" id="dclose" aria-label="Close">✕</button></div>
+  <div id="dbody"></div>
+</aside>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -87,13 +105,13 @@ function render() {
                                          : "Waiting for the first check…";
   const crit = p.some(x => x.severity === "critical");
   $("banner").innerHTML = stale ? `<div class="banner warn">⚠️ The monitor hasn't checked in ${ago(data.last_check)}</div>`
-    : p.length ? `<div class="banner ${crit ? "bad" : "warn"}">${crit ? "🔴" : "🟠"} ${p.length} open problem${p.length > 1 ? "s" : ""}${data.known.length ? ` · ${data.known.length} acknowledged` : ""}</div>`
+    : p.length ? `<div class="banner click ${crit ? "bad" : "warn"}" data-jump="problems">${crit ? "🔴" : "🟠"} ${p.length} open problem${p.length > 1 ? "s" : ""}${data.known.length ? ` · ${data.known.length} acknowledged` : ""}</div>`
     : data.known.length ? `<div class="banner ok">✅ No new problems · ${data.known.length} acknowledged, still open</div>`
     : `<div class="banner ok">✅ All sites OK</div>`;
   $("hero").innerHTML = [
     [`${data.sites.length}`, "sites"], [`${data.consoles_up} / ${data.consoles}`, "consoles connected"],
     [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"]]
-    .map(([b, s]) => `<div class="tile"><b>${b}</b><span>${s}</span></div>`).join("");
+    .map(([b, s], i) => `<button class="tile click" data-open="${["sites", "consoles", "devices", "incidents"][i]}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
     <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div>
     <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>${(c.proposals || []).map(a => `
@@ -113,22 +131,23 @@ function render() {
   $("sites").innerHTML = sites.map(g => {
     const up = g.uptime7, wan = (g.consoles.find(c => c.wan) || {}).wan;
     const off = g.consoles.flatMap(c => c.offline.map(d => ({...d, console: c.name})));
+    const si = data.sites.indexOf(g);
     const chips = [
-      g.devices ? `<span class="chip ${g.devices_online < g.devices ? "warn" : ""}">${g.devices_online}/${g.devices} devices</span>`
+      g.devices ? `<button class="chip click ${g.devices_online < g.devices ? "warn" : ""}" data-open="site-devices" data-i="${si}">${g.devices_online}/${g.devices} devices ›</button>`
                 : `<span class="chip">console only</span>`,
-      wan ? `<span class="chip ${wan.up ? "" : "bad"}">${esc(/^WAN\d*$/.test(wan.isp) ? "Internet" : wan.isp)}${wan.up ? "" : " down"}${wan.backup ? " · backup " + esc(wan.backup) : ""}</span>` : "",
-      up ? `<span class="chip ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}">${up.uptime_pct.toFixed(2)}% up (7 d)</span>` : "",
-      g.incidents7 ? `<span class="chip">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""}</span>` : ""].join("");
-    const consoles = g.consoles.map(c => `<li>${c.connected ? "" : "🔴 "}${esc(c.name)} <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
+      wan ? `<button class="chip click ${wan.up ? "" : "bad"}" data-open="site-internet" data-i="${si}">${esc(/^WAN\d*$/.test(wan.isp) ? "Internet" : wan.isp)}${wan.up ? "" : " down"}${wan.backup ? " · backup " + esc(wan.backup) : ""} ›</button>` : "",
+      up && up.uptime_pct != null ? `<button class="chip click ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}" data-open="site-uptime" data-i="${si}">${up.uptime_pct.toFixed(2)}% up (7 d) ›</button>` : "",
+      g.incidents7 ? `<button class="chip click" data-open="site-incidents" data-i="${si}">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""} ›</button>` : ""].join("");
+    const consoles = g.consoles.map((c, ci) => `<li>${c.connected ? "" : "🔴 "}<a href="#" class="lnk" data-open="console" data-i="${si}" data-c="${ci}">${esc(c.name)}</a> <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
     const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
-    return `<div class="site ${g.state}"><h3>${esc(g.site)}<em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
+    return `<div class="site ${g.state}" id="site-${si}"><h3><a href="#" class="lnk" data-open="site" data-i="${si}">${esc(g.site)}</a><em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
       <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}</div>`;
   }).join("") || `<div class="muted">No sites match.</div>`;
   const inc = data.incidents.filter(i => !q || (i.site || "").toLowerCase().includes(q));
   $("incidents").innerHTML = inc.length ? `<table><thead><tr><th>Started</th><th>Site</th><th>What happened</th><th>How long</th></tr></thead><tbody>${
-    inc.map(i => `<tr><td class="n">${when(i.started)}</td><td>${esc(i.site)}</td><td>${esc(i.title)}</td>
+    inc.map(i => `<tr><td class="n">${when(i.started)}</td><td><a href="#" class="lnk" data-open="site-by-name" data-name="${esc(i.site)}">${esc(i.site)}</a></td><td>${esc(i.title)}</td>
       <td class="n">${i.ended > i.started ? dur(i.ended - i.started) : "event"}</td></tr>`).join("")}</tbody></table>`
     : `<div class="list"><div class="row"><div class="t muted">No incidents in the last 7 days.</div></div></div>`;
   const acts = data.actions || [];
@@ -140,6 +159,100 @@ function render() {
     : `<div class="list"><div class="row"><div class="t muted">No actions yet. Suggested actions appear with problems and run only after you approve them.</div></div></div>`;
   $("foot").textContent = `Monitor running since ${when(data.started)} · uptime figures count from when the monitor started · read-only, nothing is changed in UniFi`;
 }
+
+// ---------------------------------------------------------------- detail panel
+const dot = (st) => `<span class="dot ${st}"></span>`;
+const siteState = {down: "down", warn: "warn", known: "known", ok: ""};
+function devList(items) {
+  return items.length ? `<ul class="dl">${items.map(d => `<li>${dot(d.online ? "" : d.expected ? "known" : "down")}<div class="t">${esc(d.name)}
+    <small>${esc(d.model || "")}${d.site ? " · " + esc(d.site) : ""}${d.version && !/^UNKNOWN$/i.test(d.version) ? " · " + esc(((String(d.version).match(/\d+\.\d+\.\d+/) || [d.version])[0])) : ""}${d.online ? "" : d.expected ? " · offline (expected)" : " · OFFLINE"}</small></div></li>`).join("")}</ul>`
+    : `<p class="muted">None.</p>`;
+}
+function incList(items) {
+  return items.length ? `<ul class="dl">${items.map(i => `<li>${dot(i.severity === "critical" ? "down" : "warn")}<div class="t">${esc(i.title)}
+    <small>${when(i.started)} · ${i.ended > i.started ? dur(i.ended - i.started) : "event"}${i.site ? " · " + esc(i.site) : ""}</small></div></li>`).join("")}</ul>`
+    : `<p class="muted">No incidents in the last 7 days.</p>`;
+}
+function allDevices(sites) {
+  return sites.flatMap(g => g.consoles.flatMap(c => (c.devices_list || []).map(d => ({...d, site: g.site}))));
+}
+function consoleBlock(c) {
+  const apps = Object.entries(c.apps || {});
+  return `<ul class="dl"><li>${dot(c.connected ? "" : "down")}<div class="t"><b>${esc(c.name)}</b>
+    <small>${esc(c.model || "")} · UniFi OS ${esc(c.version || "?")} · ${c.owner ? "owned by Butcher IT" : "admin access only"}</small>
+    <small>${c.connected ? "Connected" : "NOT connected"}${c.since ? " since " + when(c.since) : ""}</small>
+    ${apps.length ? `<small>Apps: ${apps.map(([a, s]) => `${esc(a)} ${s === "ok" ? "✓" : "⚠️ " + esc(s)}`).join(" · ")}</small>` : ""}
+    ${c.wan ? `<small>Internet: ${esc(c.wan.isp)} ${c.wan.up ? "up" : "DOWN"}${c.wan.backup ? " · backup " + esc(c.wan.backup) : ""}</small>` : ""}</div></li></ul>`;
+}
+function openPanel(kind, el) {
+  const g = el && el.dataset.i != null ? data.sites[+el.dataset.i] : null;
+  let title = "", body = "";
+  if (kind === "devices") {
+    const all = allDevices(data.sites), off = all.filter(d => !d.online);
+    title = `Devices: ${data.devices_online} of ${data.devices} online`;
+    body = `<h4>Offline (${off.length})</h4>${devList(off)}<details><summary>All online devices, by site (${all.length - off.length})</summary>${
+      data.sites.map(s => { const on = allDevices([s]).filter(d => d.online); return on.length ? `<h4>${esc(s.site)} (${on.length})</h4>${devList(on.map(d => ({...d, site: ""})))}` : ""; }).join("")}</details>`;
+  } else if (kind === "consoles") {
+    const cs = data.sites.flatMap(s => s.consoles.map(c => ({...c, site: s.site}))).sort((a, b) => a.connected - b.connected || a.name.localeCompare(b.name));
+    title = `Consoles: ${data.consoles_up} of ${data.consoles} connected`;
+    body = cs.map(consoleBlock).join("");
+  } else if (kind === "sites") {
+    title = `${data.sites.length} sites`;
+    body = `<ul class="dl">${data.sites.map((s, i) => `<li>${dot(siteState[s.state])}<div class="t"><a href="#" class="lnk" data-open="site" data-i="${i}">${esc(s.site)}</a>
+      <small>${s.devices_online}/${s.devices} devices · ${s.uptime7 && s.uptime7.uptime_pct != null ? s.uptime7.uptime_pct.toFixed(2) + "% up (7 d)" : "uptime not measured yet"}${s.problems.length ? " · " + s.problems.length + " problem(s)" : ""}</small></div></li>`).join("")}</ul>`;
+  } else if (kind === "incidents") {
+    title = `Incidents, last 7 days (${data.incidents.length})`;
+    body = incList(data.incidents);
+  } else if (kind === "site-by-name") {
+    const i = data.sites.findIndex(s => s.site === el.dataset.name);
+    if (i < 0) return;
+    return openPanel("site", {dataset: {i}});
+  } else if (g && kind === "site-devices") {
+    const all = allDevices([g]).map(d => ({...d, site: ""}));
+    title = `${g.site}: ${g.devices_online} of ${g.devices} devices online`;
+    body = devList(all);
+  } else if (g && kind === "site-internet") {
+    const c = g.consoles.find(c => c.wan) || {}, w = c.wan || {};
+    const inc = data.incidents.filter(i => i.site === g.site && /internet|SITE DOWN/i.test(i.title));
+    title = `${g.site}: internet`;
+    body = `<ul class="dl"><li>${dot(w.up ? "" : "down")}<div class="t"><b>Main line: ${esc(w.isp || "?")}</b><small>${w.up ? "Up" : "DOWN"} · router ${esc(c.name || "")}</small></div></li>
+      <li>${dot(w.backup ? "" : "known")}<div class="t"><b>Backup line</b><small>${w.backup ? esc(w.backup) + " ready" : "None"}</small></div></li></ul>
+      <h4>Internet incidents, last 7 days</h4>${incList(inc)}`;
+  } else if (g && kind === "site-uptime") {
+    const u = g.uptime7 || {}, inc = data.incidents.filter(i => i.site === g.site && /SITE DOWN|console offline/i.test(i.title));
+    title = `${g.site}: uptime`;
+    body = `<ul class="dl"><li><div class="t"><b>${u.uptime_pct != null ? u.uptime_pct.toFixed(3) + "%" : "?"} up over the last 7 days</b>
+      <small>Down ${dur(u.down_s || 0)} · measured over ${dur(u.covered_s || 0)} of monitoring${u.measured_from ? " since " + when(u.measured_from) : ""}</small>
+      <small>Counts time the router was offline or the whole site was unreachable.</small></div></li></ul><h4>Outages</h4>${incList(inc)}`;
+  } else if (g && kind === "site-incidents") {
+    title = `${g.site}: incidents, last 7 days`;
+    body = incList(data.incidents.filter(i => i.site === g.site));
+  } else if (g && kind === "console") {
+    const c = g.consoles[+el.dataset.c];
+    title = c.name;
+    body = consoleBlock(c) + `<h4>Devices on this console</h4>${devList((c.devices_list || []).map(d => ({...d, site: ""})))}`;
+  } else if (g && kind === "site") {
+    const u = g.uptime7 || {};
+    title = g.site;
+    body = `<h4>Problems</h4>${g.problems.length ? `<ul class="dl">${g.problems.map(p => `<li>${dot(p.acked_at ? "known" : p.severity === "critical" ? "down" : "warn")}<div class="t">${esc(p.title)}<small>Since ${when(p.first_seen)}${p.acked_at ? " · acknowledged" : ""}</small></div></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}
+      <h4>Consoles</h4>${g.consoles.map(consoleBlock).join("")}
+      <h4>Devices (${g.devices_online}/${g.devices} online)</h4>${devList(allDevices([g]).map(d => ({...d, site: ""})))}
+      <h4>Uptime</h4><p>${u.uptime_pct != null ? u.uptime_pct.toFixed(3) + "% over the last 7 days (down " + dur(u.down_s || 0) + ")" : "Not measured yet."}</p>
+      <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}`;
+  } else return;
+  $("dtitle").textContent = title; $("dbody").innerHTML = body;
+  $("drawer").hidden = $("scrim").hidden = false; $("dclose").focus();
+}
+function closePanel() { $("drawer").hidden = $("scrim").hidden = true; }
+$("dclose").addEventListener("click", closePanel);
+$("scrim").addEventListener("click", closePanel);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePanel(); });
+document.addEventListener("click", e => {
+  const o = e.target.closest("[data-open]");
+  if (o) { e.preventDefault(); openPanel(o.dataset.open, o); return; }
+  const j = e.target.closest("[data-jump]");
+  if (j) { $(j.dataset.jump).scrollIntoView({behavior: "smooth"}); }
+});
 
 async function load() {
   try {

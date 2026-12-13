@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 (2026-12-13)
+- Status page is interactive: every tile, chip and name opens a detail panel. Devices online lists the offline
+  devices (and all online ones by site); consoles connected lists every console with firmware, apps and
+  internet; sites and incidents open full lists; on each site card the devices, internet, uptime and incident
+  chips, the site name and each console open their own details.
+- Uptime shows "not measured yet" when the monitor hasn't watched long enough to give a fair figure.
+
 ## 0.6.0 (2026-12-12)
 - Approved actions (nothing runs without your approval): alerts suggest actions with Approve buttons on the
   phone notification and the status page. Allow-list: power-cycle the PoE switch port feeding an offline device

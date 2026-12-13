@@ -94,8 +94,10 @@ class Status:
             iv += [(max(r["first_seen"], start), end) for r in open_
                    if r["console"] == gw or "SITE DOWN" in (r["title"] or "")]
             down = _union([x for x in iv if x[1] > x[0]])
-            base = max(covered, down, 1.0)
-            res[g["site"]] = {"uptime_pct": round(100 * (1 - down / base), 3) if covered else None,
+            base = max(covered, 1.0)
+            # too little monitoring time to say (e.g. an outage longer than the time the monitor has been watching)
+            known = covered >= 600 and down <= covered
+            res[g["site"]] = {"uptime_pct": round(100 * (1 - down / base), 3) if known else None,
                               "down_s": round(down), "covered_s": round(covered), "span_s": round(end - start),
                               "measured_from": first, "consoles": names}
         return res

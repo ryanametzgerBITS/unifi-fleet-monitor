@@ -304,6 +304,13 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                     "devices": sum(1 for d in dl if not d.get("isConsole")),
                     "devices_online": sum(1 for d in dl if not d.get("isConsole") and d.get("status") == "online"),
                     "offline": offline, "apps": apps, "wan": wan_by_host.get(hid),
+                    "devices_list": sorted([{"name": d.get("name") or d.get("model") or "device", "model": d.get("model"),
+                                             "online": d.get("status") == "online", "line": d.get("productLine"),
+                                             "version": d.get("version"),
+                                             "expected": d.get("status") != "online" and bool(rules.suppressed(
+                                                 "device_offline", name, d.get("name") or d.get("model") or ""))}
+                                            for d in dl if not d.get("isConsole")],
+                                           key=lambda x: (x["online"], x["name"].casefold())),
                     "version": rs.get("version")})
     return out
 
