@@ -2,6 +2,9 @@
 header X-API-KEY). Tickets are only created by an approved action (actions.py); when the problem clears the
 monitor comments on the ticket and closes it. The key is never logged.
 
+Customers are never contacted: the ticket contact is always Ryan (atera_contact_email; no ticket without it) and
+every comment is an internal note.
+
 Site -> Atera customer: the `atera_customers` option ("Console name | Atera customer name") wins; otherwise the
 customer whose name best matches the start of the site name. A connection check at start-up logs the mapping.
 """
@@ -85,30 +88,25 @@ class Atera:
                 or key.startswith(str(c.get("CustomerName", "")).casefold().split(" ")[0])]
         return hits[0] if len(hits) == 1 else None
 
-    def contact_for(self, customer: dict) -> dict | None:
-        cid = customer.get("CustomerID")
-        try:
-            contacts = self._all(f"/customers/{cid}/contacts")
-        except AteraError:
-            contacts = [c for c in self._all("/contacts") if c.get("CustomerID") == cid]
-        if not contacts:
-            return None
-        return next((c for c in contacts if c.get("IsContactPerson")), contacts[0])
+    def contact_for(self, customer: dict) -> dict:
+        """The ticket contact is ALWAYS Ryan (atera_contact_email), never a client's contact, so Atera never emails
+        the customer. Prefer Ryan's contact record under this client's customer (files the ticket under the
+        client); otherwise his record under any customer (e.g. Butcher IT)."""
+        email = (self.o.get("atera_contact_email") or "").strip().casefold()
+        if not email:
+            raise AteraError("atera_contact_email isn't set; tickets are only created with you as the contact")
+        mine = [c for c in self._all("/contacts") if str(c.get("Email") or "").strip().casefold() == email]
+        if not mine:
+            raise AteraError(f"no Atera contact with the email {self.o.get('atera_contact_email')}; add yourself as a contact in Atera")
+        return next((c for c in mine if c.get("CustomerID") == customer.get("CustomerID")), mine[0])
 
     # --------------------------------------------------------------- tickets
     def create_ticket(self, customer: dict, title: str, description: str, site_down: bool) -> int:
         contact = self.contact_for(customer)
-        body = {"TicketTitle": title[:200], "Description": description,
+        body = {"TicketTitle": f"[{customer.get('CustomerName')}] {title}"[:200], "Description": description,
                 "TicketPriority": "Critical" if site_down else "High",
                 "TicketImpact": "Site Down" if site_down else "Major",
-                "TicketStatus": "Open", "TicketType": "Incident"}
-        if contact and contact.get("EndUserID"):
-            body["EndUserID"] = contact["EndUserID"]
-        else:
-            fallback = self.o.get("atera_fallback_contact_email") or self.o.get("email_from")
-            if not fallback:
-                raise AteraError(f"no contact in Atera for {customer.get('CustomerName')} and no fallback email set")
-            body.update({"EndUserEmail": fallback, "EndUserFirstName": "Butcher IT", "EndUserLastName": "Monitor"})
+                "TicketStatus": "Open", "TicketType": "Incident", "EndUserID": contact["EndUserID"]}
         r = self._req("POST", "/tickets", body)
         tid = _ticket_id(r)
         if not tid:
@@ -117,7 +115,7 @@ class Atera:
 
     def comment(self, ticket_id: int, text: str) -> None:
         body = {"CommentText": text, "CommentTimestampUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "TechnicianCommentDetails": {"IsInternal": False}}
+                "TechnicianCommentDetails": {"IsInternal": True}}   # internal note: never sent to the customer
         tech = self.o.get("atera_technician_email")
         if tech:
             body["TechnicianCommentDetails"]["TechnicianEmail"] = tech
@@ -130,6 +128,13 @@ class Atera:
         """Read-only connection check: how many customers, and the site -> customer mapping for client sites."""
         cs = self.customers(refresh=True)
         lines = [f"Atera connected: {len(cs)} customers."]
+        email = (self.o.get("atera_contact_email") or "").strip()
+        if not email:
+            lines.append("  atera_contact_email isn't set: no tickets will be created until it is (you're always the contact).")
+        else:
+            mine = [c for c in self._all("/contacts") if str(c.get("Email") or "").strip().casefold() == email.casefold()]
+            lines.append(f"  Ticket contact {email}: " + (f"found under {', '.join(sorted({str(c.get('CustomerName')) for c in mine}))}"
+                                                         if mine else "NOT FOUND in Atera contacts (add yourself)"))
         for g in groups:
             if not g.get("client"):
                 continue

@@ -92,11 +92,16 @@ the status page and sent to you. With `dry_run: true` actions are logged instead
 
 ## Atera
 
-Create an API key in Atera (Admin → API) and paste it into `atera_api_key`. At start-up the log shows
-"Atera connected: N customers" and which client site matched which Atera customer. For any site shown as
-NO MATCH, add `Console name | Atera customer name` to `atera_customers`. Tickets use the customer's contact
-person (or `atera_fallback_contact_email`). Use the **Atera test ticket** button on a client site card once to
-check that creating, commenting and closing all work.
+Create an API key in Atera (Admin → API) and paste it into `atera_api_key`, and put your own email in
+`atera_contact_email`. **Customers are never contacted:** every ticket uses you as its contact (no ticket is
+created without `atera_contact_email`), the client's name goes in the title, and all comments, including the
+"Resolved" note, are internal notes. If you're also a contact under a client's customer in Atera, the ticket is
+filed under that client; otherwise under your own customer record.
+
+At start-up the log shows "Atera connected: N customers", whether your contact was found, and which client site
+matched which Atera customer. For any site shown as NO MATCH, add `Console name | Atera customer name` to
+`atera_customers`. Use the **Atera test ticket** button on a client site card once to check that creating,
+commenting and closing all work.
 
 ## Status page
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 (2026-12-13)
+- Atera: customers are never contacted. The ticket contact is always you (new `atera_contact_email`; no ticket
+  without it), the client's name is in the title, and all comments are internal notes.
+
 ## 0.9.0 (2026-12-13)
 - Atera tickets: critical problems at client sites suggest "Create an Atera ticket" (approve on the phone or the
   status page). The ticket goes to the matching Atera customer; when the problem clears it's commented on and
