@@ -23,6 +23,7 @@ from api import SSL_CTX
 
 log = logging.getLogger("atera")
 BASE = "https://app.atera.com/api/v3"
+USER_AGENT = "UniFi-Fleet-Monitor (Home Assistant add-on)"
 
 
 class AteraError(Exception):
@@ -42,7 +43,9 @@ class Atera:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"X-API-KEY": self._key, "Accept": "application/json",
-                                              "Content-Type": "application/json"})
+                                              "Content-Type": "application/json",
+                                              # Atera's Cloudflare blocks Python's default agent (error 1010)
+                                              "User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as r:
                 raw = r.read().decode() or "null"

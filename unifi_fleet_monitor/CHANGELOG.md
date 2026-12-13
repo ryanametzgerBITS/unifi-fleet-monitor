@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.4 (2026-12-13)
+- Atera: fixed "HTTP 403 Error 1010". Atera's Cloudflare blocks Python's default user agent; requests now send
+  their own.
+
 ## 0.9.3 (2026-12-13)
 - Atera: new `atera_own_customer` (your company's Atera customer). Tickets fall back to it when a client has no
   contact of yours, and client sites with no matching customer are filed there instead of failing. Ticket titles
