@@ -56,6 +56,7 @@ class FastResult:
     conditions: list = field(default_factory=list)
     hosts: list = field(default_factory=list)
     device_count: int = 0
+    summary: list = field(default_factory=list)   # one entry per console, for the status page
     ok: bool = False
 
 
@@ -246,8 +247,49 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
             f"{console}: main internet ({isp}) down" + (f", running on backup ({backups[0]})" if backups else ""),
             f"{prim} ({isp}) reports its port down." + (" The site is still online through its backup line."
                                                         if backups else " There's no working backup line.")))
+    res.summary = _summary(hosts, sites, groups, names, rules)
     res.ok = True
     return res
+
+
+def _summary(hosts, sites, groups, names, rules) -> list:
+    """Per-console snapshot for the status page (no addresses or other site details beyond names)."""
+    devs = {g.get("hostId"): g.get("devices") or [] for g in groups}
+    wan_by_host: dict = {}
+    for s in sites:
+        hid = s.get("hostId")
+        wans = (s.get("statistics") or {}).get("wans") or {}
+        prim = _primary(wans, rules.primary_wan(names.get(hid, "")))
+        if not prim:
+            continue
+        pw = wans.get(prim) or {}
+        backups = [((w.get("ispInfo") or {}).get("name") or n) for n, w in wans.items()
+                   if n != prim and w.get("portUp") and w.get("ispInfo")]
+        wan_by_host[hid] = {"isp": (pw.get("ispInfo") or {}).get("name") or prim,
+                            "up": pw.get("portUp") is not False, "backup": backups[0] if backups else None}
+    out = []
+    for h in hosts:
+        rs = h.get("reportedState") or {}
+        hid, name = h["id"], names[h["id"]]
+        dl = devs.get(hid) or []
+        model = next((d.get("model") for d in dl if d.get("isConsole")), None) or (rs.get("hardware") or {}).get("shortname")
+        offline = []
+        for d in dl:
+            if d.get("status") != "online" and not d.get("isConsole"):
+                dname = d.get("name") or d.get("model") or "device"
+                offline.append({"name": dname, "model": d.get("model"),
+                                "expected": bool(rules.suppressed("device_offline", name, dname))})
+        apps = {c.get("name"): ("ok" if c.get("state") == "active" and c.get("status") == "ok" else c.get("state") or "?")
+                for c in rs.get("controllers") or []
+                if c.get("name") in APPS and c.get("installState") == "installed" and c.get("isConfigured")}
+        out.append({"id": hid, "name": name, "model": model, "owner": bool(h.get("owner")),
+                    "connected": not h.get("isBlocked") and rs.get("state") == "connected",
+                    "since": h.get("lastConnectionStateChange"), "group": h.get("ipAddress") or hid,
+                    "devices": sum(1 for d in dl if not d.get("isConsole")),
+                    "devices_online": sum(1 for d in dl if not d.get("isConsole") and d.get("status") == "online"),
+                    "offline": offline, "apps": apps, "wan": wan_by_host.get(hid),
+                    "version": rs.get("version")})
+    return out
 
 
 def _primary(wans: dict, override: str | None) -> str | None:

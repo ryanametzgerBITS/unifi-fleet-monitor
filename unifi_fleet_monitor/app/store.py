@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   severity TEXT, title TEXT, detail TEXT, started REAL, ended REAL, alerted INTEGER
 );
 CREATE INDEX IF NOT EXISTS incidents_started ON incidents(started);
+CREATE TABLE IF NOT EXISTS polls (ts REAL PRIMARY KEY, consoles INTEGER, consoles_up INTEGER,
+  devices INTEGER, devices_online INTEGER);
 CREATE TABLE IF NOT EXISTS pings (ip TEXT PRIMARY KEY, ever_answered INTEGER, last_ok REAL, last_try REAL, fails INTEGER);
 """
 
@@ -96,6 +98,10 @@ class Store:
             self.db.execute("UPDATE pings SET ever_answered=MAX(ever_answered, ?), last_ok=COALESCE(?, last_ok),"
                             " last_try=?, fails=? WHERE ip=?",
                             (int(ok), now if ok else None, now, 0 if ok else (r["fails"] or 0) + 1, ip))
+
+    def add_poll(self, ts: float, consoles: int, up: int, devices: int, online: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO polls VALUES (?,?,?,?,?)", (ts, consoles, up, devices, online))
+        self.db.execute("DELETE FROM polls WHERE ts < ?", (ts - 400 * 86400,))
 
     def commit(self) -> None:
         self.db.commit()

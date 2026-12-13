@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniFi Fleet</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1c1f23;--muted:#667085;--line:#e4e7ec;--ok:#12b76a;--warn:#f79009;--down:#f04438;
+  --known:#98a2b3;--chip:#f2f4f7;--accent:#2e90fa}
+@media (prefers-color-scheme:dark){:root{--bg:#111315;--card:#1b1e21;--fg:#e8eaed;--muted:#98a2b3;--line:#2c3035;
+  --chip:#24282c;--known:#667085}}
+*{box-sizing:border-box}html,body{overflow-x:hidden}body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:22px 0 8px;color:var(--muted);font-weight:600;
+  text-transform:uppercase;letter-spacing:.04em}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.sub{color:var(--muted);font-size:13px}
+.hero{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:130px;flex:1}
+.tile b{display:block;font-size:24px}.tile span{color:var(--muted);font-size:12px}
+.banner{border-radius:12px;padding:14px 16px;margin-top:12px;font-weight:600;font-size:16px;display:flex;gap:10px;align-items:center}
+.banner.ok{background:color-mix(in srgb,var(--ok) 14%,var(--card));}
+.banner.bad{background:color-mix(in srgb,var(--down) 16%,var(--card));}
+.banner.warn{background:color-mix(in srgb,var(--warn) 16%,var(--card));}
+.list{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.row{display:flex;gap:10px;padding:10px 14px;border-top:1px solid var(--line);align-items:flex-start}
+.row:first-child{border-top:0}.row .t{flex:1}.row .t small{display:block;color:var(--muted)}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;margin-top:5px;background:var(--ok)}
+.dot.down{background:var(--down)}.dot.warn{background:var(--warn)}.dot.known{background:var(--known)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:12px}
+.site{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;border-left:5px solid var(--ok)}
+.site.down{border-left-color:var(--down)}.site.warn{border-left-color:var(--warn)}.site.known{border-left-color:var(--known)}
+.site h3{margin:0 0 4px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.site h3 em{font-style:normal;font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap}
+.kv{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}
+.chip{background:var(--chip);border-radius:999px;padding:2px 9px;font-size:12px;white-space:nowrap}
+.chip.bad{background:color-mix(in srgb,var(--down) 18%,var(--card))}
+.chip.warn{background:color-mix(in srgb,var(--warn) 18%,var(--card))}
+.site ul{margin:6px 0 0;padding-left:18px;font-size:13px}.site li{margin:2px 0}
+.muted{color:var(--muted)}
+input{width:100%;max-width:320px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:13px}
+th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
+td.n{white-space:nowrap}
+.wrap{overflow-x:auto}
+footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div><h1>UniFi Fleet</h1><div class="sub" id="sub">Loading…</div></div>
+    <input id="q" placeholder="Filter sites…" aria-label="Filter sites">
+  </div>
+  <div id="banner"></div>
+  <div class="hero" id="hero"></div>
+  <h2>Problems right now</h2><div id="problems"></div>
+  <h2>Sites</h2><div class="grid" id="sites"></div>
+  <h2>Last 7 days</h2><div class="wrap" id="incidents"></div>
+  <h2>Known problems</h2><div id="known"></div>
+  <footer id="foot"></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const when = ts => ts ? new Date((typeof ts === "number" ? ts : Date.parse(ts) / 1000) * 1000)
+  .toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) : "?";
+const dur = s => { s = Math.max(0, Math.round(s)); if (s < 60) return "under a minute";
+  if (s < 3600) return Math.round(s/60) + " min"; if (s < 172800) return Math.floor(s/3600) + " h " + Math.round(s%3600/60) + " min";
+  return Math.floor(s/86400) + " days " + Math.round(s%86400/3600) + " h"; };
+const ago = ts => dur(Date.now()/1000 - ts);
+let data = null;
+
+function render() {
+  if (!data) return;
+  const q = $("q").value.trim().toLowerCase();
+  const p = data.problems, stale = data.last_check && (Date.now()/1000 - data.last_check) > 600;
+  $("sub").textContent = data.last_check ? `Last check ${when(data.last_check)} (${ago(data.last_check)} ago) · refreshes every minute`
+                                         : "Waiting for the first check…";
+  const crit = p.some(x => x.severity === "critical");
+  $("banner").innerHTML = stale ? `<div class="banner warn">⚠️ The monitor hasn't checked in ${ago(data.last_check)}</div>`
+    : p.length ? `<div class="banner ${crit ? "bad" : "warn"}">${crit ? "🔴" : "🟠"} ${p.length} open problem${p.length > 1 ? "s" : ""}</div>`
+    : `<div class="banner ok">✅ All sites OK</div>`;
+  $("hero").innerHTML = [
+    [`${data.sites.length}`, "sites"], [`${data.consoles_up} / ${data.consoles}`, "consoles connected"],
+    [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"]]
+    .map(([b, s]) => `<div class="tile"><b>${b}</b><span>${s}</span></div>`).join("");
+  const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
+    <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div></div>`;
+  $("problems").innerHTML = p.length ? `<div class="list">${p.map(prow).join("")}</div>`
+    : `<div class="list"><div class="row"><span class="dot"></span><div class="t">Nothing open. Alerts go out as soon as something breaks.</div></div></div>`;
+  $("known").innerHTML = data.known.length ? `<div class="list">${data.known.map(c => `<div class="row"><span class="dot known"></span>
+    <div class="t">${esc(c.title)}<small>Already open when the monitor started · since ${when(c.first_seen)}</small></div></div>`).join("")}</div>`
+    : `<div class="list"><div class="row"><div class="t muted">None.</div></div></div>`;
+  const order = {down: 0, warn: 1, known: 2, ok: 3};
+  const sites = data.sites.filter(g => !q || g.site.toLowerCase().includes(q) || g.consoles.some(c => c.name.toLowerCase().includes(q)))
+    .sort((a, b) => order[a.state] - order[b.state] || a.site.localeCompare(b.site));
+  $("sites").innerHTML = sites.map(g => {
+    const up = g.uptime7, wan = (g.consoles.find(c => c.wan) || {}).wan;
+    const off = g.consoles.flatMap(c => c.offline.map(d => ({...d, console: c.name})));
+    const chips = [
+      g.devices ? `<span class="chip ${g.devices_online < g.devices ? "warn" : ""}">${g.devices_online}/${g.devices} devices</span>`
+                : `<span class="chip">console only</span>`,
+      wan ? `<span class="chip ${wan.up ? "" : "bad"}">${esc(/^WAN\d*$/.test(wan.isp) ? "Internet" : wan.isp)}${wan.up ? "" : " down"}${wan.backup ? " · backup " + esc(wan.backup) : ""}</span>` : "",
+      up ? `<span class="chip ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}">${up.uptime_pct.toFixed(2)}% up (7 d)</span>` : "",
+      g.incidents7 ? `<span class="chip">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""}</span>` : ""].join("");
+    const consoles = g.consoles.map(c => `<li>${c.connected ? "" : "🔴 "}${esc(c.name)} <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
+      ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
+    const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
+    return `<div class="site ${g.state}"><h3>${esc(g.site)}<em>${{down: "Down", warn: "Problem", known: "Known issue", ok: "OK"}[g.state]}</em></h3>
+      <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}</div>`;
+  }).join("") || `<div class="muted">No sites match.</div>`;
+  const inc = data.incidents.filter(i => !q || (i.site || "").toLowerCase().includes(q));
+  $("incidents").innerHTML = inc.length ? `<table><thead><tr><th>Started</th><th>Site</th><th>What happened</th><th>How long</th></tr></thead><tbody>${
+    inc.map(i => `<tr><td class="n">${when(i.started)}</td><td>${esc(i.site)}</td><td>${esc(i.title)}</td>
+      <td class="n">${i.ended > i.started ? dur(i.ended - i.started) : "event"}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="list"><div class="row"><div class="t muted">No incidents in the last 7 days.</div></div></div>`;
+  $("foot").textContent = `Monitor running since ${when(data.started)} · uptime figures count from when the monitor started · read-only, nothing is changed in UniFi`;
+}
+
+async function load() {
+  try {
+    const r = await fetch("api/status", {cache: "no-store"});
+    data = await r.json();
+    render();
+  } catch (e) { $("sub").textContent = "Can't reach the monitor: " + e; }
+}
+$("q").addEventListener("input", render);
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

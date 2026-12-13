@@ -21,6 +21,7 @@ from api import ApiError, AuthError, SiteManager  # noqa: E402
 from checks import Condition, deep_checks, fast_checks, local  # noqa: E402
 from rules import Rules  # noqa: E402
 from store import Store  # noqa: E402
+from web import serve  # noqa: E402
 
 log = logging.getLogger("monitor")
 
@@ -45,6 +46,10 @@ class Monitor:
         self.alerter = Alerter(opts)
         self.hosts: list = []
         self.devices = 0
+        self.summary: list = []
+        self.last_check: float | None = None
+        self.started = time.time()
+        self.db_path = data_dir / "monitor.db"
         self.api_fail = 0
         self.baseline = not self.store.get_meta("initialized", False)
 
@@ -112,7 +117,9 @@ class Monitor:
             self.alerter.heartbeat(False, str(e)[:200])
             return
         self.api_fail = 0
-        self.hosts, self.devices = res.hosts, res.device_count
+        self.hosts, self.devices, self.summary, self.last_check = res.hosts, res.device_count, res.summary, now
+        self.store.add_poll(now, len(res.summary), sum(1 for c in res.summary if c["connected"]),
+                            sum(c["devices"] for c in res.summary), sum(c["devices_online"] for c in res.summary))
         self.process(res.conditions, {"fast", "monitor"}, now)
         self.alerter.heartbeat(True)
         self.update_sensor(now)
@@ -210,7 +217,12 @@ def main() -> None:
         while True:
             time.sleep(3600)
     here = Path(__file__).resolve().parent
-    Monitor(opts, Path("/data"), Path("/config"), here / "rules.default.yaml", key).run()
+    m = Monitor(opts, Path("/data"), Path("/config"), here / "rules.default.yaml", key)
+    try:
+        serve(m, 8099)
+    except OSError as e:
+        log.error("Status page couldn't start: %s", e)
+    m.run()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (2026-12-12)
+- Status page in the Home Assistant sidebar ("UniFi Fleet Status"): every site with status, devices online,
+  main internet line, 7-day uptime and incidents; open and known problems; last 7 days of incidents. Refreshes
+  every minute, works on phones, follows light/dark mode.
+- Data endpoints for the reports: api/status, api/incidents?days=N, api/uptime?days=N.
+- A poll history is kept (400 days) so uptime counts only the time the monitor was running.
+
 ## 0.1.4 (2026-12-12)
 - Checks the phone name against Home Assistant on start, logs the phones that exist, and uses the only phone if the name is wrong.
 - Failed alerts log the reason the receiving service gave.

@@ -68,6 +68,17 @@ contains the text):
 Advanced: a `rules.yaml` in `/addon_configs/<id>_unifi_fleet_monitor/` (same format as
 `rules.default.yaml`) is merged on top, e.g. to change `confirm_polls`.
 
+## Status page
+
+Turn on **Show in sidebar** on the add-on's Info tab, then open **UniFi Fleet Status** from the sidebar
+(or click **Open web UI**). It shows every site (grouped from consoles that share an internet address)
+with its status, devices online, main internet line, 7-day uptime and incidents, plus open problems,
+known problems and the last 7 days of incidents. It refreshes every minute and is only reachable through
+Home Assistant's own login.
+
+Uptime counts only the time the monitor has been running, and a site counts as down while its router
+console is offline or every console at the site is down.
+
 ## Home Assistant sensor
 
 `sensor.unifi_fleet_monitor` = number of open alerted problems, with the list in its attributes.
