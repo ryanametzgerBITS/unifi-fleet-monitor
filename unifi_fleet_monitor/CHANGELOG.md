@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (2026-12-12)
+- Report data port (8098) for monthly/weekly reports: api/incidents and api/uptime by start/end time,
+  protected by report_api_token (off when empty). Uptime counts only time the monitor was checking.
+
 ## 0.2.0 (2026-12-12)
 - Status page in the Home Assistant sidebar ("UniFi Fleet Status"): every site with status, devices online,
   main internet line, 7-day uptime and incidents; open and known problems; last 7 days of incidents. Refreshes

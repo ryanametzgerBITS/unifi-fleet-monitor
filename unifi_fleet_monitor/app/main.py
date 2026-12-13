@@ -222,6 +222,12 @@ def main() -> None:
         serve(m, 8099)
     except OSError as e:
         log.error("Status page couldn't start: %s", e)
+    token = (opts.get("report_api_token") or "").strip()
+    if token:
+        try:
+            serve(m, 8098, token=token)
+        except OSError as e:
+            log.error("Report data port couldn't start: %s", e)
     m.run()
 
 

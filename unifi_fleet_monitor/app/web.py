@@ -68,26 +68,36 @@ class Status:
             out.append({"site": _label([c["name"] for c in consoles]), "consoles": consoles})
         return sorted(out, key=lambda g: g["site"].casefold())
 
-    def uptime(self, db, groups: list[dict], days: float, now: float) -> dict:
-        first = db.execute("SELECT MIN(ts) FROM polls").fetchone()[0] or now
-        start = max(now - days * 86400, first)
-        span = max(1.0, now - start)
+    def coverage(self, db, start: float, end: float) -> tuple[float, float | None]:
+        """Seconds of [start, end] the monitor was actually checking (gaps longer than 3 polls don't count)."""
+        poll = int(self.m.o.get("poll_minutes") or 2) * 60
+        ts = [r[0] for r in db.execute("SELECT ts FROM polls WHERE ts BETWEEN ? AND ? ORDER BY ts", (start, end))]
+        if not ts:
+            return 0.0, None
+        cov = sum(min(b - a, 3 * poll) for a, b in zip(ts, ts[1:])) + min(poll, end - ts[-1])
+        return cov, ts[0]
+
+    def uptime(self, db, groups: list[dict], start: float, end: float) -> dict:
+        """Per site: downtime = the router console offline, or every console at the site offline."""
+        covered, first = self.coverage(db, start, end)
         res = {}
         for g in groups:
             names = [c["name"] for c in g["consoles"]]
             gw = names[0]   # the console with internet info sorts first: the router
             ph = ",".join("?" * len(names))
             rows = db.execute(f"SELECT title, console, started, ended FROM incidents WHERE check_name='console_offline' "
-                              f"AND console IN ({ph}) AND ended >= ?", (*names, start)).fetchall()
+                              f"AND console IN ({ph}) AND ended >= ? AND started <= ?", (*names, start, end)).fetchall()
             open_ = db.execute(f"SELECT title, console, first_seen FROM conditions WHERE check_name='console_offline' "
                                f"AND console IN ({ph}) AND alerted > 0", names).fetchall()
-            iv = [(max(r["started"], start), min(r["ended"], now)) for r in rows
+            iv = [(max(r["started"], start), min(r["ended"], end)) for r in rows
                   if r["console"] == gw or "SITE DOWN" in (r["title"] or "")]
-            iv += [(max(r["first_seen"], start), now) for r in open_
+            iv += [(max(r["first_seen"], start), end) for r in open_
                    if r["console"] == gw or "SITE DOWN" in (r["title"] or "")]
             down = _union([x for x in iv if x[1] > x[0]])
-            res[g["site"]] = {"uptime_pct": round(100 * (1 - down / span), 3), "down_s": round(down),
-                              "measured_from": start}
+            base = max(covered, down, 1.0)
+            res[g["site"]] = {"uptime_pct": round(100 * (1 - down / base), 3) if covered else None,
+                              "down_s": round(down), "covered_s": round(covered), "span_s": round(end - start),
+                              "measured_from": first, "consoles": names}
         return res
 
     def status(self) -> dict:
@@ -97,7 +107,7 @@ class Status:
             conds = [dict(r) for r in db.execute("SELECT * FROM conditions WHERE alerted > 0 ORDER BY first_seen")]
             inc = [dict(r) for r in db.execute("SELECT * FROM incidents WHERE ended >= ? ORDER BY started DESC",
                                                (now - 7 * 86400,))]
-            up = self.uptime(db, groups, 7, now)
+            up = self.uptime(db, groups, now - 7 * 86400, now)
         site_of = {c["name"]: g["site"] for g in groups for c in g["consoles"]}
         for g in groups:
             mine = [c for c in conds if site_of.get(c["console"]) == g["site"]]
@@ -122,22 +132,25 @@ class Status:
                 "known": [c for c in conds if c["alerted"] == 2],
                 "sites": groups, "incidents": inc}
 
-    def incidents(self, days: float) -> list[dict]:
+    def incidents(self, start: float, end: float) -> list[dict]:
         groups = self.groups()
         site_of = {c["name"]: g["site"] for g in groups for c in g["consoles"]}
         with self._db() as db:
-            rows = [dict(r) for r in db.execute("SELECT * FROM incidents WHERE ended >= ? ORDER BY started",
-                                                (time.time() - days * 86400,))]
+            rows = [dict(r) for r in db.execute("SELECT * FROM incidents WHERE ended >= ? AND started <= ? ORDER BY started",
+                                                (start, end))]
         for r in rows:
             r["site"] = site_of.get(r["console"], r["console"])
         return rows
 
-    def uptime_api(self, days: float) -> dict:
+    def uptime_api(self, start: float, end: float) -> dict:
         with self._db() as db:
-            return self.uptime(db, self.groups(), days, time.time())
+            return self.uptime(db, self.groups(), start, end)
 
 
-def serve(monitor, port: int = 8099, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = None) -> ThreadingHTTPServer:
+    """token=None: the ingress status page (only Home Assistant's proxy may connect).
+    token set: data endpoints only, for the reports, and every request must send that token."""
+    import hmac
     status = Status(monitor)
     page = (Path(__file__).resolve().parent / "page.html").read_bytes()
 
@@ -154,21 +167,30 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0") -> ThreadingHTTPServ
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.client_address[0] not in ALLOWED:
+            if token:
+                sent = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+                if not hmac.compare_digest(sent.encode(), token.encode()):
+                    return self._send(401, b"unauthorized", "text/plain")
+            elif self.client_address[0] not in ALLOWED:
                 return self._send(403, b"forbidden", "text/plain")
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
-            days = float((q.get("days") or ["30"])[0])
+            now = time.time()
+            try:
+                end = float((q.get("end") or [now])[0])
+                start = float((q.get("start") or [end - float((q.get("days") or ["30"])[0]) * 86400])[0])
+            except ValueError:
+                return self._send(400, b"bad start/end/days", "text/plain")
             path = u.path.rstrip("/") or "/"
             try:
-                if path in ("/", "/index.html"):
+                if path in ("/", "/index.html") and not token:
                     return self._send(200, page, "text/html; charset=utf-8")
                 if path.endswith("/api/status"):
                     data = status.status()
                 elif path.endswith("/api/incidents"):
-                    data = status.incidents(days)
+                    data = status.incidents(start, end)
                 elif path.endswith("/api/uptime"):
-                    data = status.uptime_api(days)
+                    data = status.uptime_api(start, end)
                 else:
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, json.dumps(data, default=str).encode(), "application/json")
@@ -177,6 +199,6 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0") -> ThreadingHTTPServ
                 return self._send(500, json.dumps({"error": str(e)[:200]}).encode(), "application/json")
 
     srv = ThreadingHTTPServer((host, port), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True, name="web").start()
-    log.info("Status page ready (open UniFi Fleet from the Home Assistant sidebar)")
+    threading.Thread(target=srv.serve_forever, daemon=True, name=f"web-{port}").start()
+    log.info("Report data port %d ready" if token else "Status page ready (UniFi Fleet Status in the sidebar)", port)
     return srv

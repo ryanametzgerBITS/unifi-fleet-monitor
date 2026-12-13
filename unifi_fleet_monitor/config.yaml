@@ -1,5 +1,5 @@
 name: UniFi Fleet Monitor
-version: "0.2.0"
+version: "0.3.0"
 slug: unifi_fleet_monitor
 description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
 url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor
@@ -14,6 +14,10 @@ ingress: true
 ingress_port: 8099
 panel_icon: mdi:lan-check
 panel_title: UniFi Fleet Status
+ports:
+  8098/tcp: 8098
+ports_description:
+  8098/tcp: Report data (needs report_api_token)
 map:
   - addon_config:rw
 options:
@@ -46,6 +50,7 @@ options:
   daily_digest_hour: 7
   dry_run: false
   notify_on_start: true
+  report_api_token: ""
   suppress: []
   min_outage_minutes: []
   primary_wan: []
@@ -77,6 +82,7 @@ schema:
   daily_digest_hour: int(0,23)
   dry_run: bool
   notify_on_start: bool?
+  report_api_token: password?
   suppress:
     - str
   min_outage_minutes:

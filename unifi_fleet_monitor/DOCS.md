@@ -79,6 +79,18 @@ Home Assistant's own login.
 Uptime counts only the time the monitor has been running, and a site counts as down while its router
 console is offline or every console at the site is down.
 
+## Report data port
+
+For reports that run on another computer: set `report_api_token` to a long random password and the
+add-on serves its history on port 8098 (Network section of the add-on to change or close it):
+
+- `GET /api/incidents?start=<unix>&end=<unix>` (or `?days=N`): incidents with start, end, site, title
+- `GET /api/uptime?start=<unix>&end=<unix>`: per site uptime %, downtime and seconds monitored
+- `GET /api/status`: what the status page shows
+
+Every request needs the header `Authorization: Bearer <report_api_token>`. Leave the token empty to
+keep the port closed. It's meant for your home network or VPN; don't forward it on your router.
+
 ## Home Assistant sensor
 
 `sensor.unifi_fleet_monitor` = number of open alerted problems, with the list in its attributes.
