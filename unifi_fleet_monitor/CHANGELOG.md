@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2026-12-12)
+- No more silent "known problems": problems already broken when monitoring starts are real alerts, announced
+  in the startup message. Problems kept silent by older versions are announced once after updating.
+- Acknowledge / Undo on the status page: acknowledged problems stay listed until resolved (and still send
+  "Resolved"), but no longer count as open in the banner, site status or Home Assistant sensor.
+- Fixed a logging error at startup.
+
 ## 0.3.0 (2026-12-12)
 - Report data port (8098) for monthly/weekly reports: api/incidents and api/uptime by start/end time,
   protected by report_api_token (off when empty). Uptime counts only time the monitor was checking.

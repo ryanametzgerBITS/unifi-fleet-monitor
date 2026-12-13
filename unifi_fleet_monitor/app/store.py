@@ -32,6 +32,9 @@ class Store:
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(conditions)")}
+        if "acked_at" not in cols:   # added in 0.4.0
+            self.db.execute("ALTER TABLE conditions ADD COLUMN acked_at REAL")
         self.db.commit()
 
     # meta

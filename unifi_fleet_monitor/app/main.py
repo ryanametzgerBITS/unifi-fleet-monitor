@@ -139,28 +139,47 @@ class Monitor:
         if not self.baseline:
             return
         rows = [r for r in self.store.conditions() if r["alerted"]]
-        lines = [f"- {r['title']}" for r in rows]
-        self.alerter.send("info", "UniFi Fleet Monitor is running",
+        lines = [f"- {r['title']} (since {local(r['first_seen'])})" for r in rows]
+        for r in rows:
+            self.store.mark_alerted(r["key"], r["alert_time"] or time.time(), 1)
+        self.store.commit()
+        sev = "critical" if any(r["severity"] == "critical" for r in rows) else "warning" if rows else "info"
+        self.alerter.send(sev, "UniFi Fleet Monitor is running" + (f": {len(rows)} open problems" if rows else ""),
                           f"Watching {len(self.hosts)} consoles and {self.devices} devices. "
-                          + (f"{len(rows)} problems already existed and won't be alerted until they clear "
-                             f"and come back:\n" + "\n".join(lines) if rows else "No existing problems."))
+                          + ("Already broken when monitoring started (acknowledge them on the status page once "
+                             "you've seen them):\n" + "\n".join(lines) if rows else "No open problems."))
         self.store.set_meta("initialized", True)
         self.baseline = False
 
+    def promote_legacy(self) -> None:
+        """Older versions kept problems found at first start as silent "known" items; make them real alerts."""
+        rows = [r for r in self.store.conditions() if r["alerted"] == 2]
+        if not rows:
+            return
+        for r in rows:
+            self.store.mark_alerted(r["key"], time.time(), 1)
+        self.store.commit()
+        sev = "critical" if any(r["severity"] == "critical" for r in rows) else "warning"
+        self.alerter.send(sev, f"{len(rows)} open problem{'s' if len(rows) > 1 else ''} (found when monitoring started)",
+                          "\n".join(f"- {r['title']} (since {local(r['first_seen'])})" for r in rows)
+                          + "\nAcknowledge them on the UniFi Fleet Status page once you've seen them.")
+
     def update_sensor(self, now: float) -> None:
         rows = [r for r in self.store.conditions() if r["alerted"]]
-        self.alerter.ha_sensor(sum(1 for r in rows if r["alerted"] == 1), {
+        self.alerter.ha_sensor(sum(1 for r in rows if not r["acked_at"]), {
             "friendly_name": "UniFi Fleet Monitor", "icon": "mdi:lan-check",
             "consoles": len(self.hosts), "devices": self.devices, "last_check": local(now),
             "problems": [{"site": r["console"], "problem": r["title"], "severity": r["severity"],
-                          "since": local(r["first_seen"]), "pre_existing": r["alerted"] == 2} for r in rows]})
+                          "since": local(r["first_seen"]), "acknowledged": bool(r["acked_at"]),
+                          "pre_existing": False} for r in rows]})
 
     def digest(self) -> None:
         now = time.time()
         open_rows = sorted(self.store.conditions(), key=lambda r: r["first_seen"])
         inc = self.store.incidents_since(now - 86400)
-        lines = ["Open problems:"] + ([f"- {r['title']} (since {local(r['first_seen'])})" for r in open_rows]
-                                      or ["- none"])
+        open_rows = [r for r in open_rows if r["alerted"]]
+        lines = ["Open problems:"] + ([f"- {r['title']} (since {local(r['first_seen'])})"
+                                       + (" [acknowledged]" if r["acked_at"] else "") for r in open_rows] or ["- none"])
         lines += ["", "Last 24 hours:"] + ([f"- {local(i['started'])}: {i['title']} "
                                             f"({fmt_dur(i['ended'] - i['started']) if i['ended'] > i['started'] else 'event'})"
                                             for i in inc] or ["- nothing"])
@@ -174,6 +193,8 @@ class Monitor:
         deep_s = int(self.o.get("deep_poll_minutes") or 5) * 60
         next_fast = next_deep = 0.0
         cycles = 0
+        if not self.baseline:
+            self.promote_legacy()
         if not self.baseline and not self.o.get("dry_run") and self.o.get("notify_on_start", True):
             # tells you which channels work whenever alerts are switched on or the add-on restarts
             self.alerter.send("info", "UniFi Fleet Monitor started",

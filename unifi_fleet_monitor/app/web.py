@@ -112,10 +112,10 @@ class Status:
         for g in groups:
             mine = [c for c in conds if site_of.get(c["console"]) == g["site"]]
             g["problems"] = mine
+            new = [c for c in mine if not c.get("acked_at")]
             down = any(not c["connected"] for c in g["consoles"])
-            crit = any(c["severity"] == "critical" and c["alerted"] == 1 for c in mine)
-            warn = any(c["alerted"] == 1 for c in mine)
-            g["state"] = "down" if down or crit else "warn" if warn else "known" if mine else "ok"
+            crit = any(c["severity"] == "critical" for c in new)
+            g["state"] = "down" if down or crit else "warn" if new else "known" if mine else "ok"
             g["devices"] = sum(c["devices"] for c in g["consoles"])
             g["devices_online"] = sum(c["devices_online"] for c in g["consoles"])
             g["uptime7"] = up.get(g["site"])
@@ -128,8 +128,8 @@ class Status:
                 "consoles": len(self.m.summary), "consoles_up": sum(1 for c in self.m.summary if c["connected"]),
                 "devices": sum(c["devices"] for c in self.m.summary),
                 "devices_online": sum(c["devices_online"] for c in self.m.summary),
-                "problems": [c for c in conds if c["alerted"] == 1],
-                "known": [c for c in conds if c["alerted"] == 2],
+                "problems": [c for c in conds if not c.get("acked_at")],
+                "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc}
 
     def incidents(self, start: float, end: float) -> list[dict]:
@@ -198,7 +198,33 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                 log.exception("web request failed")
                 return self._send(500, json.dumps({"error": str(e)[:200]}).encode(), "application/json")
 
+        def do_POST(self):
+            if token or self.client_address[0] not in ALLOWED:
+                return self._send(403, b"forbidden", "text/plain")
+            path = urllib.parse.urlparse(self.path).path.rstrip("/")
+            if not (path.endswith("/api/ack") or path.endswith("/api/unack")):
+                return self._send(404, b"not found", "text/plain")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                key = (json.loads(self.rfile.read(min(n, 10000)) or b"{}") or {}).get("key")
+                if not key:
+                    return self._send(400, b"key missing", "text/plain")
+                db = sqlite3.connect(str(monitor.db_path), timeout=10)
+                with db:
+                    cur = db.execute("UPDATE conditions SET acked_at=? WHERE key=?",
+                                     (time.time() if path.endswith("/api/ack") else None, key))
+                db.close()
+                log.info("%s: %s", "Acknowledged" if path.endswith("/api/ack") else "Un-acknowledged", key)
+                return self._send(200 if cur.rowcount else 404, json.dumps({"ok": bool(cur.rowcount)}).encode(),
+                                  "application/json")
+            except Exception as e:  # noqa: BLE001
+                log.exception("acknowledge failed")
+                return self._send(500, json.dumps({"error": str(e)[:200]}).encode(), "application/json")
+
     srv = ThreadingHTTPServer((host, port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True, name=f"web-{port}").start()
-    log.info("Report data port %d ready" if token else "Status page ready (UniFi Fleet Status in the sidebar)", port)
+    if token:
+        log.info("Report data port %d ready", port)
+    else:
+        log.info("Status page ready (UniFi Fleet Status in the sidebar)")
     return srv

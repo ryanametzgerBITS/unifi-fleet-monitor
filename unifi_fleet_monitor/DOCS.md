@@ -28,8 +28,10 @@ A problem must be seen several polls in a row before it alerts (see `confirm_pol
 alerts **once**, and sends a **Resolved** message with how long it lasted. Every confirmed problem is
 kept in a permanent history (`/data/monitor.db`) for the monthly reports.
 
-Problems that already exist when the monitor first starts are listed once in a "monitor is running"
-message and aren't alerted until they clear and come back.
+Problems that already exist when the monitor first starts are alerted together in the "monitor is
+running" message. On the status page, **Acknowledge** a problem once you've seen it: it stays listed
+under "Acknowledged (still open)" until it's resolved (you still get the Resolved message), but stops
+counting as open. If it comes back later, it alerts again.
 
 ## Setup
 

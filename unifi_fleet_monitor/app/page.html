@@ -45,6 +45,9 @@ th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line);vertical
 td.n{white-space:nowrap}
 .wrap{overflow-x:auto}
 footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
+.btn{flex:none;align-self:center;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;
+  background:var(--accent);color:#fff}.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+.btn[disabled]{opacity:.5;cursor:default}
 </style>
 </head>
 <body>
@@ -58,7 +61,7 @@ footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
   <h2>Problems right now</h2><div id="problems"></div>
   <h2>Sites</h2><div class="grid" id="sites"></div>
   <h2>Last 7 days</h2><div class="wrap" id="incidents"></div>
-  <h2>Known problems</h2><div id="known"></div>
+  <h2>Acknowledged (still open)</h2><div id="known"></div>
   <footer id="foot"></footer>
 </main>
 <script>
@@ -80,18 +83,22 @@ function render() {
                                          : "Waiting for the first check…";
   const crit = p.some(x => x.severity === "critical");
   $("banner").innerHTML = stale ? `<div class="banner warn">⚠️ The monitor hasn't checked in ${ago(data.last_check)}</div>`
-    : p.length ? `<div class="banner ${crit ? "bad" : "warn"}">${crit ? "🔴" : "🟠"} ${p.length} open problem${p.length > 1 ? "s" : ""}</div>`
+    : p.length ? `<div class="banner ${crit ? "bad" : "warn"}">${crit ? "🔴" : "🟠"} ${p.length} open problem${p.length > 1 ? "s" : ""}${data.known.length ? ` · ${data.known.length} acknowledged` : ""}</div>`
+    : data.known.length ? `<div class="banner ok">✅ No new problems · ${data.known.length} acknowledged, still open</div>`
     : `<div class="banner ok">✅ All sites OK</div>`;
   $("hero").innerHTML = [
     [`${data.sites.length}`, "sites"], [`${data.consoles_up} / ${data.consoles}`, "consoles connected"],
     [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"]]
     .map(([b, s]) => `<div class="tile"><b>${b}</b><span>${s}</span></div>`).join("");
   const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
-    <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div></div>`;
+    <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div>
+    <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>`;
   $("problems").innerHTML = p.length ? `<div class="list">${p.map(prow).join("")}</div>`
     : `<div class="list"><div class="row"><span class="dot"></span><div class="t">Nothing open. Alerts go out as soon as something breaks.</div></div></div>`;
   $("known").innerHTML = data.known.length ? `<div class="list">${data.known.map(c => `<div class="row"><span class="dot known"></span>
-    <div class="t">${esc(c.title)}<small>Already open when the monitor started · since ${when(c.first_seen)}</small></div></div>`).join("")}</div>`
+    <div class="t">${esc(c.title)}<small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)} · acknowledged ${when(c.acked_at)}.
+    Still open: you'll get a message when it's resolved.</small></div>
+    <button class="btn ghost" data-unack="${esc(c.key)}">Undo</button></div>`).join("")}</div>`
     : `<div class="list"><div class="row"><div class="t muted">None.</div></div></div>`;
   const order = {down: 0, warn: 1, known: 2, ok: 3};
   const sites = data.sites.filter(g => !q || g.site.toLowerCase().includes(q) || g.consoles.some(c => c.name.toLowerCase().includes(q)))
@@ -108,7 +115,7 @@ function render() {
     const consoles = g.consoles.map(c => `<li>${c.connected ? "" : "🔴 "}${esc(c.name)} <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
     const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
-    return `<div class="site ${g.state}"><h3>${esc(g.site)}<em>${{down: "Down", warn: "Problem", known: "Known issue", ok: "OK"}[g.state]}</em></h3>
+    return `<div class="site ${g.state}"><h3>${esc(g.site)}<em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
       <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}</div>`;
   }).join("") || `<div class="muted">No sites match.</div>`;
   const inc = data.incidents.filter(i => !q || (i.site || "").toLowerCase().includes(q));
@@ -127,6 +134,17 @@ async function load() {
   } catch (e) { $("sub").textContent = "Can't reach the monitor: " + e; }
 }
 $("q").addEventListener("input", render);
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-ack],[data-unack]");
+  if (!b) return;
+  b.disabled = true;
+  const ack = b.hasAttribute("data-ack");
+  try {
+    await fetch(ack ? "api/ack" : "api/unack", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: b.getAttribute(ack ? "data-ack" : "data-unack")})});
+  } catch (e) { alert("Couldn't save: " + e); }
+  load();
+});
 load(); setInterval(load, 60000);
 </script>
 </body>
