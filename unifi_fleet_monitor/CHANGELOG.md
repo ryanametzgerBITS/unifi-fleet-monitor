@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.1 (2026-12-13)
+- Incidents show in red: the incidents tile, each site's incident chip and the incident table rows.
+
 ## 0.7.0 (2026-12-13)
 - Status page is interactive: every tile, chip and name opens a detail panel. Devices online lists the offline
   devices (and all online ones by site); consoles connected lists every console with firmware, apps and
