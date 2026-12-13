@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS actions (
   result TEXT, expires REAL
 );
 CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
+CREATE TABLE IF NOT EXISTS atera_tickets (condition_key TEXT PRIMARY KEY, ticket_id INTEGER, created REAL);
 CREATE TABLE IF NOT EXISTS pings (ip TEXT PRIMARY KEY, ever_answered INTEGER, last_ok REAL, last_try REAL, fails INTEGER);
 """
 

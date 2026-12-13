@@ -83,11 +83,20 @@ with the **Approve** button on the phone notification (iPhone: press and hold th
 | Device offline, not on PoE | Restart it (works only if it still answers) |
 | Main internet down | Run a speed test · Email me an ISP ticket draft (nothing is sent to the provider) |
 | Router memory too high | Restart the router (the site is offline 3-5 minutes) |
+| Critical problem at a client site (needs `atera_api_key`) | Create an Atera ticket; it's commented on and closed when the problem clears |
 
 Rules: consoles you own only; the action is checked again just before it runs (problem still open, switch
 still up); the same action on the same target at most once every 30 minutes; suggestions expire when the
 problem clears or after 6 hours. Every action, who approved it and the result is listed under **Actions** on
 the status page and sent to you. With `dry_run: true` actions are logged instead of run.
+
+## Atera
+
+Create an API key in Atera (Admin → API) and paste it into `atera_api_key`. At start-up the log shows
+"Atera connected: N customers" and which client site matched which Atera customer. For any site shown as
+NO MATCH, add `Console name | Atera customer name` to `atera_customers`. Tickets use the customer's contact
+person (or `atera_fallback_contact_email`). Use the **Atera test ticket** button on a client site card once to
+check that creating, commenting and closing all work.
 
 ## Status page
 

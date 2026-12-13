@@ -1,0 +1,150 @@
+"""Atera PSA tickets for client-site problems (built against Atera's REST API v3, https://app.atera.com/api/v3,
+header X-API-KEY). Tickets are only created by an approved action (actions.py); when the problem clears the
+monitor comments on the ticket and closes it. The key is never logged.
+
+Site -> Atera customer: the `atera_customers` option ("Console name | Atera customer name") wins; otherwise the
+customer whose name best matches the start of the site name. A connection check at start-up logs the mapping.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from api import SSL_CTX
+
+log = logging.getLogger("atera")
+BASE = "https://app.atera.com/api/v3"
+
+
+class AteraError(Exception):
+    pass
+
+
+class Atera:
+    def __init__(self, key: str, opts: dict):
+        self._key = key
+        self.o = opts
+        self._customers: list | None = None
+        self._loaded = 0.0
+
+    # --------------------------------------------------------------- HTTP
+    def _req(self, method: str, path: str, body: dict | None = None, params: dict | None = None):
+        url = BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers={"X-API-KEY": self._key, "Accept": "application/json",
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=SSL_CTX) as r:
+                raw = r.read().decode() or "null"
+                return json.loads(raw) if raw.strip()[:1] in "[{n" else raw
+        except urllib.error.HTTPError as e:
+            try:
+                why = e.read().decode(errors="replace")[:300]
+            except Exception:  # noqa: BLE001
+                why = ""
+            raise AteraError(f"{method} {path}: HTTP {e.code} {why}".strip()) from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            raise AteraError(f"{method} {path}: {getattr(e, 'reason', e)}") from None
+
+    def _all(self, path: str) -> list:
+        out, page = [], 1
+        while page <= 50:
+            r = self._req("GET", path, params={"page": page, "itemsInPage": 50}) or {}
+            items = r.get("items") or [] if isinstance(r, dict) else []
+            out.extend(items)
+            if not items or page >= (r.get("totalPages") or 1):
+                return out
+            page += 1
+        return out
+
+    # --------------------------------------------------------------- customers and contacts
+    def customers(self, refresh: bool = False) -> list:
+        if refresh or self._customers is None or time.time() - self._loaded > 3600:
+            self._customers = self._all("/customers")
+            self._loaded = time.time()
+        return self._customers
+
+    def customer_for(self, site: str, consoles: list[str] | None = None) -> dict | None:
+        names = [site] + list(consoles or [])
+        for line in self.o.get("atera_customers") or []:
+            parts = [p.strip() for p in str(line).split("|")]
+            if len(parts) == 2 and any(parts[0].casefold() in n.casefold() for n in names):
+                return next((c for c in self.customers() if str(c.get("CustomerName", "")).casefold() == parts[1].casefold()
+                             or str(c.get("CustomerID")) == parts[1]), None)
+        # automatic: the customer whose first word(s) match the start of the site name
+        key = re.split(r"\s*-\s*", site.strip())[0].casefold()
+        if len(key) < 3:
+            return None
+        hits = [c for c in self.customers() if str(c.get("CustomerName", "")).casefold().startswith(key)
+                or key.startswith(str(c.get("CustomerName", "")).casefold().split(" ")[0])]
+        return hits[0] if len(hits) == 1 else None
+
+    def contact_for(self, customer: dict) -> dict | None:
+        cid = customer.get("CustomerID")
+        try:
+            contacts = self._all(f"/customers/{cid}/contacts")
+        except AteraError:
+            contacts = [c for c in self._all("/contacts") if c.get("CustomerID") == cid]
+        if not contacts:
+            return None
+        return next((c for c in contacts if c.get("IsContactPerson")), contacts[0])
+
+    # --------------------------------------------------------------- tickets
+    def create_ticket(self, customer: dict, title: str, description: str, site_down: bool) -> int:
+        contact = self.contact_for(customer)
+        body = {"TicketTitle": title[:200], "Description": description,
+                "TicketPriority": "Critical" if site_down else "High",
+                "TicketImpact": "Site Down" if site_down else "Major",
+                "TicketStatus": "Open", "TicketType": "Incident"}
+        if contact and contact.get("EndUserID"):
+            body["EndUserID"] = contact["EndUserID"]
+        else:
+            fallback = self.o.get("atera_fallback_contact_email") or self.o.get("email_from")
+            if not fallback:
+                raise AteraError(f"no contact in Atera for {customer.get('CustomerName')} and no fallback email set")
+            body.update({"EndUserEmail": fallback, "EndUserFirstName": "Butcher IT", "EndUserLastName": "Monitor"})
+        r = self._req("POST", "/tickets", body)
+        tid = _ticket_id(r)
+        if not tid:
+            raise AteraError(f"Atera didn't return a ticket number ({str(r)[:150]})")
+        return tid
+
+    def comment(self, ticket_id: int, text: str) -> None:
+        body = {"CommentText": text, "CommentTimestampUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "TechnicianCommentDetails": {"IsInternal": False}}
+        tech = self.o.get("atera_technician_email")
+        if tech:
+            body["TechnicianCommentDetails"]["TechnicianEmail"] = tech
+        self._req("POST", f"/tickets/{ticket_id}/comments", body)
+
+    def close(self, ticket_id: int) -> None:
+        self._req("PUT", f"/tickets/{ticket_id}", {"TicketStatus": "Closed"})
+
+    def check(self, groups: list[dict]) -> str:
+        """Read-only connection check: how many customers, and the site -> customer mapping for client sites."""
+        cs = self.customers(refresh=True)
+        lines = [f"Atera connected: {len(cs)} customers."]
+        for g in groups:
+            if not g.get("client"):
+                continue
+            c = self.customer_for(g["site"], [x["name"] for x in g.get("consoles") or []])
+            lines.append(f"  {g['site']} -> {c.get('CustomerName') if c else 'NO MATCH (add it to atera_customers)'}")
+        return "\n".join(lines)
+
+
+def _ticket_id(r) -> int | None:
+    if isinstance(r, int):
+        return r
+    if isinstance(r, dict):
+        for k in ("ActionID", "TicketID", "TicketId", "ticketId", "id", "ID"):
+            if isinstance(r.get(k), int):
+                return r[k]
+    if isinstance(r, str) and r.strip().isdigit():
+        return int(r)
+    return None

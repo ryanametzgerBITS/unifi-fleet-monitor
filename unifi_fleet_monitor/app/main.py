@@ -71,7 +71,7 @@ class Monitor:
                     self.store.mark_alerted(c.key, now, 1)
                     props = []
                     try:
-                        props = actions.propose(self.store, c, {host_name(h): h for h in self.hosts})
+                        props = actions.propose(self.store, c, {host_name(h): h for h in self.hosts}, self.o)
                     except Exception:  # noqa: BLE001
                         log.exception("proposing actions failed")
                     self.alerter.send(c.severity, c.title, f"{c.detail}\nFirst seen {local(row['first_seen'])}.",
@@ -88,6 +88,10 @@ class Monitor:
                                   f"(from {local(row['first_seen'])}).",
                                   channels=self.alerter.channels_for(row["severity"]))
             actions.expire_for(self.store, row["key"])
+            try:
+                actions.on_resolved(self, row, now)
+            except Exception:  # noqa: BLE001
+                log.exception("closing the Atera ticket failed")
             self.store.resolve(row, now, record=confirmed)
         self.store.commit()
 
@@ -217,6 +221,13 @@ class Monitor:
                 self.fast()
                 next_fast = now + fast_s
                 cycles += 1
+                if cycles == 1 and (self.o.get("atera_api_key") or "").strip():
+                    try:
+                        from atera import Atera
+                        from web import Status
+                        log.info(Atera(self.o["atera_api_key"].strip(), self.o).check(Status(self).groups()))
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("Atera connection check failed: %s", e)
             if now >= next_deep and self.hosts:
                 try:
                     self.deep()

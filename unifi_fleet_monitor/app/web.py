@@ -144,6 +144,7 @@ class Status:
                 "problems": [c for c in conds if not c.get("acked_at")],
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
+                "atera": bool((self.m.o.get("atera_api_key") or "").strip()),
                 "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],
                 "dry_run": bool(self.m.o.get("dry_run"))}
 
@@ -233,6 +234,14 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                 from store import Store
                 st = Store(monitor.db_path)
                 a = actions.propose_speedtest(st, hid, body.get("console") or "")
+                st.db.close()
+                ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
+                return self._send(200, json.dumps({"ok": ok, "why": why}).encode(), "application/json")
+            if path.endswith("/api/action/atera_test"):
+                import actions
+                from store import Store
+                st = Store(monitor.db_path)
+                a = actions.propose_atera_test(st, body.get("host_id") or "", body.get("console") or "")
                 st.db.close()
                 ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
                 return self._send(200, json.dumps({"ok": ok, "why": why}).encode(), "application/json")

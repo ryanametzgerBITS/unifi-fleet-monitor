@@ -6,6 +6,8 @@ Allow-list:
   restart     restart a UniFi device (only useful if it still answers) or a router with memory trouble
   speedtest   run a speed test on a site's router and report the result
   isp_ticket  email Ryan a ready-to-send provider ticket with exact times and numbers (no change in UniFi)
+  atera_ticket  open an Atera ticket for a critical problem at a client site (closed automatically when it clears)
+  atera_test    one test ticket (create, comment, close) to verify the Atera connection
 
 Safety: owned consoles only; the proposal must still be valid (its problem still open, the switch still up);
 the same action on the same target at most once every 30 minutes; every step is recorded in the actions table.
@@ -95,13 +97,24 @@ def _add(store, cond, kind: str, hid: str, title: str, detail: str, target: dict
     return {"id": cur.lastrowid, "kind": kind, "title": title}
 
 
-def propose(store, cond, hosts_by_name: dict) -> list[dict]:
-    """Suggested actions for a problem that's about to alert (owned consoles only)."""
+def is_client(opts: dict, console: str) -> bool:
+    pats = [str(p).strip().casefold() for p in (opts or {}).get("client_sites") or [] if str(p).strip()]
+    return any(p in (console or "").casefold() for p in pats)
+
+
+def propose(store, cond, hosts_by_name: dict, opts: dict | None = None) -> list[dict]:
+    """Suggested actions for a problem that's about to alert."""
     host = hosts_by_name.get(cond.console)
-    if not host or not host.get("owner"):
+    if not host:
         return []
     hid = host["id"]
     out = []
+    if (opts or {}).get("atera_api_key") and cond.severity == "critical" and is_client(opts, cond.console):
+        out.append(_add(store, cond, "atera_ticket", hid, "Create an Atera ticket",
+                        "Opens a ticket for this client in Atera with the details; it's commented on and closed "
+                        "automatically when the problem clears.", {"console": cond.console}))
+    if not host.get("owner"):
+        return out
     if cond.check == "device_offline":
         mac = cond.key.rsplit(":", 1)[1]
         up = _uplink(store, mac)
@@ -197,6 +210,8 @@ def _host(m, hid):
 
 def _start(m, r, now: float) -> None:
     t = json.loads(r["target"] or "{}")
+    if r["kind"] in ("atera_ticket", "atera_test"):
+        return _atera(m, r, t)
     host = _host(m, r["host_id"])
     if not host or not host.get("owner"):
         return _finish(m, r, False, "Refused: not a console Butcher IT owns.")
@@ -273,6 +288,82 @@ def _done_or_fail(m, r, res, err, ok_text: str) -> None:
     if err or not _rc_ok(res):
         return _finish(m, r, False, f"UniFi refused the command ({err or _rc_msg(res)}).")
     return _finish(m, r, True, ok_text)
+
+
+# ------------------------------------------------------------------ Atera
+
+def _atera(m, r, t: dict) -> None:
+    from atera import Atera, AteraError
+    key = (m.o.get("atera_api_key") or "").strip()
+    if not key:
+        return _finish(m, r, False, "Atera isn't set up (no atera_api_key).")
+    at = Atera(key, m.o)
+    if m.o.get("dry_run"):
+        return _finish(m, r, True, f"[dry run] Would have created an Atera ticket for {t.get('console')}.")
+    try:
+        if r["kind"] == "atera_test":
+            site = t.get("console") or ""
+            cust = at.customer_for(site)
+            if not cust:
+                return _finish(m, r, False, f"No Atera customer matches {site}; add it to atera_customers.")
+            steps = []
+            tid = at.create_ticket(cust, "TEST from UniFi Fleet Monitor (safe to ignore)",
+                                   "Test ticket created to check the monitor's Atera connection. It will be "
+                                   "commented on and closed automatically.", site_down=False)
+            steps.append(f"created ticket #{tid} for {cust.get('CustomerName')}")
+            try:
+                at.comment(tid, "Test comment from the UniFi Fleet Monitor.")
+                steps.append("added a comment")
+            except AteraError as e:
+                steps.append(f"comment FAILED ({e})")
+            try:
+                at.close(tid)
+                steps.append("closed it")
+            except AteraError as e:
+                steps.append(f"closing FAILED ({e})")
+            ok = all("FAILED" not in x for x in steps)
+            return _finish(m, r, ok, "Atera test: " + ", ".join(steps) + ".")
+        cond = m.store.condition(r["condition_key"]) if r["condition_key"] else None
+        if not cond:
+            return _finish(m, r, True, "Not needed any more: the problem cleared before the ticket was created.")
+        cust = at.customer_for(cond["console"])
+        if not cust:
+            return _finish(m, r, False, f"No Atera customer matches {cond['console']}; add it to atera_customers.")
+        site_down = "SITE DOWN" in (cond["title"] or "") or cond["check_name"] in ("primary_wan_down",)
+        tid = at.create_ticket(cust, cond["title"], f"{cond['detail']}\n\nFirst seen {local(cond['first_seen'])}. "
+                               f"Created by the UniFi Fleet Monitor (approved via {r['approved_via']}).", site_down)
+        m.store.db.execute("INSERT OR REPLACE INTO atera_tickets VALUES (?,?,?)", (r["condition_key"], tid, time.time()))
+        m.store.commit()
+        return _finish(m, r, True, f"Atera ticket #{tid} created for {cust.get('CustomerName')}. "
+                                   "It will be commented on and closed when the problem clears.")
+    except AteraError as e:
+        return _finish(m, r, False, f"Atera refused: {e}")
+
+
+def on_resolved(m, row, now: float) -> None:
+    """A problem cleared: comment on and close its Atera ticket, if one was created."""
+    t = m.store.db.execute("SELECT ticket_id FROM atera_tickets WHERE condition_key=?", (row["key"],)).fetchone()
+    key = (m.o.get("atera_api_key") or "").strip()
+    if not t or not key:
+        return
+    from atera import Atera, AteraError
+    at = Atera(key, m.o)
+    mins = max(1, round((now - row["first_seen"]) / 60))
+    msg = f"Resolved: back to normal at {local(now)} after about {mins} min. Closed by the UniFi Fleet Monitor."
+    done = []
+    for step, fn in (("comment", lambda: at.comment(t["ticket_id"], msg)), ("close", lambda: at.close(t["ticket_id"]))):
+        try:
+            fn()
+            done.append(step)
+        except AteraError as e:
+            log.warning("Atera %s on ticket %s failed: %s", step, t["ticket_id"], e)
+    m.store.db.execute("DELETE FROM atera_tickets WHERE condition_key=?", (row["key"],))
+    log.info("Atera ticket %s: %s", t["ticket_id"], ", ".join(done) or "nothing done (errors above)")
+
+
+def propose_atera_test(store, hid: str, console: str) -> dict:
+    return _add(store, None, "atera_test", hid, "Create an Atera test ticket",
+                "Creates, comments on and closes one test ticket to check the Atera connection.", {"console": console})
 
 
 # ------------------------------------------------------------------ ISP ticket draft

@@ -145,8 +145,9 @@ function render() {
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
     const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
+    const at = data.atera && g.client ? `<button class="mini" data-atera="${esc(g.consoles[0].id)}" data-console="${esc(g.consoles[0].name)}">Atera test ticket</button>` : "";
     return `<div class="site ${g.state}" id="site-${si}"><h3><a href="#" class="lnk" data-open="site" data-i="${si}">${esc(g.site)}</a><em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
-      <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}</div>`;
+      <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}${at ? `<div style="margin-top:6px">${at}</div>` : ""}</div>`;
   };
   const grid = list => `<div class="grid">${list.map(card).join("")}</div>`;
   if (!sites.length) $("sites").innerHTML = `<div class="muted">No sites match.</div>`;
@@ -278,12 +279,14 @@ async function load() {
 }
 $("q").addEventListener("input", render);
 document.addEventListener("click", async ev => {
-  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed]");
+  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera]");
   if (x) {
     let url, body, ask;
     if (x.hasAttribute("data-approve")) { url = "api/action/approve"; body = {id: +x.dataset.approve};
       ask = `Run this now?\n\n${x.dataset.title}`; }
     else if (x.hasAttribute("data-dismiss")) { url = "api/action/dismiss"; body = {id: +x.dataset.dismiss}; }
+    else if (x.hasAttribute("data-atera")) { url = "api/action/atera_test"; body = {host_id: x.dataset.atera, console: x.dataset.console};
+      ask = `Create one test ticket in Atera for this site's customer? It's commented on and closed right away.`; }
     else { url = "api/action/speedtest"; body = {host_id: x.dataset.speed, console: x.dataset.console};
       ask = `Run a speed test on ${x.dataset.console}? It uses the connection for about a minute.`; }
     if (ask && !confirm(ask)) return;

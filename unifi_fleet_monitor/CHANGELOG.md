@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 (2026-12-13)
+- Atera tickets: critical problems at client sites suggest "Create an Atera ticket" (approve on the phone or the
+  status page). The ticket goes to the matching Atera customer; when the problem clears it's commented on and
+  closed. Settings: atera_api_key, atera_customers ("Console name | Atera customer name") for sites that don't
+  match automatically, atera_technician_email, atera_fallback_contact_email.
+- Read-only Atera connection check at start-up (logs which client site maps to which customer), and an
+  "Atera test ticket" button on client site cards (creates, comments on and closes one test ticket).
+
 ## 0.8.0 (2026-12-13)
 - Sites grouped into "Clients" and "Other monitored sites" on the status page (and in the sites panel), from the
   new client_sites setting: one entry per client, matching any console name that contains it.
