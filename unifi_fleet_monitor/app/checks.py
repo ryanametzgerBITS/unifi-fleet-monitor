@@ -262,6 +262,7 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
             f"{console}: main internet ({isp}) down" + (f", running on backup ({backups[0]})" if backups else ""),
             why + (" The site is still online through its backup line." if backups else
                    " There's no working backup line, so the site is offline while it lasts.")))
+    _diagnose(res.conditions, sites, offline, names, rules, now)
     res.summary = _summary(hosts, sites, groups, names, rules)
     res.ok = True
     return res
@@ -305,6 +306,71 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                     "offline": offline, "apps": apps, "wan": wan_by_host.get(hid),
                     "version": rs.get("version")})
     return out
+
+
+def _diagnose(conds: list, sites: list, offline: dict, names: dict, rules: Rules, now: float) -> None:
+    """Add a read-only "Likely cause" paragraph to each problem: when an internet outage really started,
+    recent drops and slowdowns, whether other sites on the same provider are down too, and whether devices
+    at a site failed together."""
+    # each site's main provider, and which sites are currently without internet
+    isp_of, line_of = {}, {}
+    for st in sites:
+        hid = st.get("hostId")
+        wans = (st.get("statistics") or {}).get("wans") or {}
+        prim = _primary(wans, rules.primary_wan(names.get(hid, "")))
+        if prim:
+            isp_of[hid] = ((wans[prim].get("ispInfo") or {}).get("name")) or None
+            line_of[hid] = wans[prim]
+    down_hosts = set(offline) | {hid for hid in isp_of for c in conds
+                                 if c.check == "primary_wan_down" and c.console == names.get(hid)}
+
+    def peers(hid) -> str:
+        isp = isp_of.get(hid)
+        if not isp:
+            return ""
+        same = [h for h, i in isp_of.items() if i == isp and h != hid]
+        if not same:
+            return f" This is the only site on {isp}, so there's no comparison."
+        others_down = [h for h in same if h in down_hosts]
+        if len(others_down) >= max(2, len(same) / 2):
+            return (f" {len(others_down)} of the {len(same)} other {isp} sites are down too, so this looks like a "
+                    f"{isp} area outage: nothing on site will fix it; check {isp}'s outage status.")
+        if others_down:
+            return f" {len(others_down)} of the {len(same)} other {isp} sites is also down."
+        return f" The other {len(same)} {isp} sites are fine, so the problem is this site's own line, modem or router."
+
+    by_console = {v: k for k, v in names.items()}
+    dev_down: dict = {}
+    for c in conds:
+        if c.check == "device_offline":
+            dev_down.setdefault(c.console, []).append(c.device)
+    for c in conds:
+        hid = by_console.get(c.console)
+        if c.check == "primary_wan_down" and hid:
+            w = line_of.get(hid) or {}
+            iss = w.get("wanIssues") or []
+            hour = [i for i in iss if (i.get("index") or 0) * 300 >= now - 3600]
+            day_drops = sum(1 for i in iss if i.get("wanDowntime"))
+            downs = sorted(i["index"] for i in iss if i.get("wanDowntime") and i["index"] * 300 >= now - 900)
+            slow = [i for i in hour if i.get("highLatency")]
+            peak = max([i.get("latencyMaxMs") or 0 for i in hour] or [0])
+            parts = []
+            if downs:
+                parts.append(f"First marked down around {local(downs[0] * 300)}.")
+            if day_drops > len(downs):
+                parts.append(f"The line has been marked down in {day_drops} five-minute periods in the last 24 hours, so it's been dropping repeatedly.")
+            if len(slow) >= 3:
+                parts.append(f"Response times were high in {len(slow)} of the last 12 five-minute periods (peak {peak} ms), "
+                             "a typical sign of a line or modem problem building up.")
+            c.detail += "\nLikely cause:" + (" " + " ".join(parts) if parts else "") + peers(hid)
+        elif c.check == "console_offline" and "SITE DOWN" in c.title and hid:
+            c.detail += "\nLikely cause:" + (peers(hid) or " no provider information for this site.")
+        elif c.check == "device_offline":
+            others = [d for d in dev_down.get(c.console, []) if d != c.device]
+            if others:
+                c.detail += (f"\nLikely cause: {len(others)} other device{'s' if len(others) > 1 else ''} at this site "
+                             f"went offline at the same time ({', '.join(others[:4])}), which usually means a shared power "
+                             "source, switch or wireless bridge, not the device itself.")
 
 
 def _primary(wans: dict, override: str | None) -> str | None:

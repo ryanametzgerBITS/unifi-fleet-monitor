@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2026-12-12)
+- "Likely cause" in alerts (read-only diagnosis): for internet outages, when the line was first marked down,
+  repeated drops in 24 hours, rising response times, and whether other sites on the same provider are down too
+  (area outage) or fine (this site's line/modem). For a site down, the same provider comparison. For devices,
+  whether others at the site failed at the same time (shared power, switch or bridge).
+
 ## 0.4.1 (2026-12-12)
 - "Main internet down" now also catches the provider failing upstream while the router's port stays up
   (Site Manager's per-line uptime and 5-minute downtime buckets), not only a port going down.
