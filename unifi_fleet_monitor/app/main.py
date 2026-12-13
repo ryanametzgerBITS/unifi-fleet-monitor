@@ -167,6 +167,12 @@ class Monitor:
         deep_s = int(self.o.get("deep_poll_minutes") or 5) * 60
         next_fast = next_deep = 0.0
         cycles = 0
+        if not self.baseline and not self.o.get("dry_run") and self.o.get("notify_on_start", True):
+            # tells you which channels work whenever alerts are switched on or the add-on restarts
+            self.alerter.send("info", "UniFi Fleet Monitor started",
+                              "Alerts are on. This message confirms this channel works.",
+                              channels=sorted(set(self.alerter.channels_for("critical"))
+                                              | set(self.alerter.channels_for("warning"))))
         while True:
             now = time.time()
             if now >= next_fast:
