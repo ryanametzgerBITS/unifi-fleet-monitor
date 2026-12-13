@@ -70,6 +70,24 @@ contains the text):
 Advanced: a `rules.yaml` in `/addon_configs/<id>_unifi_fleet_monitor/` (same format as
 `rules.default.yaml`) is merged on top, e.g. to change `confirm_polls`.
 
+## Approved actions
+
+When an alert can be helped from here, it suggests an action. **Nothing runs until you approve it**, either
+with the **Approve** button on the phone notification (iPhone: press and hold the notification) or the
+**Approve** button under the problem on the status page.
+
+| Suggested for | Action |
+|---|---|
+| Device offline on a PoE switch port | Power-cycle that port (refused if the port feeds another switch; lists anything else on the port) |
+| Device offline, not on PoE | Restart it (works only if it still answers) |
+| Main internet down | Run a speed test · Email me an ISP ticket draft (nothing is sent to the provider) |
+| Router memory too high | Restart the router (the site is offline 3-5 minutes) |
+
+Rules: consoles you own only; the action is checked again just before it runs (problem still open, switch
+still up); the same action on the same target at most once every 30 minutes; suggestions expire when the
+problem clears or after 6 hours. Every action, who approved it and the result is listed under **Actions** on
+the status page and sent to you. With `dry_run: true` actions are logged instead of run.
+
 ## Status page
 
 Turn on **Show in sidebar** on the add-on's Info tab, then open **UniFi Fleet Status** from the sidebar

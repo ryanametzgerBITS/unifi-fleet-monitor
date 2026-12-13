@@ -4,7 +4,7 @@ ARG BUILD_FROM=python:3.12-alpine
 FROM python:3.12-alpine
 
 RUN apk add --no-cache tzdata ca-certificates \
-    && pip install --no-cache-dir "PyYAML==6.0.2"
+    && pip install --no-cache-dir "PyYAML==6.0.2" "websocket-client==1.8.0"
 
 COPY app /app
 COPY rules.default.yaml /app/rules.default.yaml

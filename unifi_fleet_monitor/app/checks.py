@@ -384,7 +384,7 @@ def _primary(wans: dict, override: str | None) -> str | None:
 
 # ------------------------------------------------------------------ deep checks (owned consoles)
 
-def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: int):
+def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: int, on_devices=None):
     """Returns (conditions, events, families_ok)."""
     conds, events, ok = [], [], set()
     now = time.time()
@@ -405,6 +405,11 @@ def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: 
             else:
                 for d in data.get("data") or []:
                     conds.extend(_gateway_ups(d, hid, name, fam, rules))
+                if on_devices:
+                    try:
+                        on_devices(hid, data.get("data") or [])
+                    except Exception:  # noqa: BLE001 - port memory must never break checks
+                        log.exception("remembering ports failed for %s", name)
         if "protect" in running:
             nvr, err = api.connector_get(hid, "protect/api/nvr")
             if err or not isinstance(nvr, dict):

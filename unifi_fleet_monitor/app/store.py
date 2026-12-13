@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE INDEX IF NOT EXISTS incidents_started ON incidents(started);
 CREATE TABLE IF NOT EXISTS polls (ts REAL PRIMARY KEY, consoles INTEGER, consoles_up INTEGER,
   devices INTEGER, devices_online INTEGER);
+CREATE TABLE IF NOT EXISTS uplinks (mac TEXT PRIMARY KEY, host_id TEXT, name TEXT, kind TEXT,
+  switch_mac TEXT, switch_name TEXT, port INTEGER, poe INTEGER, feeds_switch INTEGER, updated REAL);
+CREATE TABLE IF NOT EXISTS actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, condition_key TEXT, kind TEXT, host_id TEXT, console TEXT,
+  title TEXT, detail TEXT, target TEXT, status TEXT, approved_at REAL, approved_via TEXT, finished REAL,
+  result TEXT, expires REAL
+);
+CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
 CREATE TABLE IF NOT EXISTS pings (ip TEXT PRIMARY KEY, ever_answered INTEGER, last_ok REAL, last_try REAL, fails INTEGER);
 """
 

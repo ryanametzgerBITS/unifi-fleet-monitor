@@ -48,6 +48,9 @@ footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
 .btn{flex:none;align-self:center;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;
   background:var(--accent);color:#fff}.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
 .btn[disabled]{opacity:.5;cursor:default}
+.row.prop{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+button.mini{border:1px solid var(--line);background:transparent;color:var(--accent);border-radius:6px;font-size:11px;
+  padding:1px 7px;margin-left:4px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -62,6 +65,7 @@ footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
   <h2>Sites</h2><div class="grid" id="sites"></div>
   <h2>Last 7 days</h2><div class="wrap" id="incidents"></div>
   <h2>Acknowledged (still open)</h2><div id="known"></div>
+  <h2>Actions</h2><div class="wrap" id="actions"></div>
   <footer id="foot"></footer>
 </main>
 <script>
@@ -92,7 +96,10 @@ function render() {
     .map(([b, s]) => `<div class="tile"><b>${b}</b><span>${s}</span></div>`).join("");
   const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
     <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div>
-    <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>`;
+    <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>${(c.proposals || []).map(a => `
+    <div class="row prop"><span class="dot known"></span><div class="t"><b>Suggested: ${esc(a.title)}</b><small>${esc(a.detail)}</small></div>
+    <button class="btn" data-approve="${a.id}" data-title="${esc(a.title)}">Approve</button>
+    <button class="btn ghost" data-dismiss="${a.id}">Dismiss</button></div>`).join("")}`;
   $("problems").innerHTML = p.length ? `<div class="list">${p.map(prow).join("")}</div>`
     : `<div class="list"><div class="row"><span class="dot"></span><div class="t">Nothing open. Alerts go out as soon as something breaks.</div></div></div>`;
   $("known").innerHTML = data.known.length ? `<div class="list">${data.known.map(c => `<div class="row"><span class="dot known"></span>
@@ -113,6 +120,7 @@ function render() {
       up ? `<span class="chip ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}">${up.uptime_pct.toFixed(2)}% up (7 d)</span>` : "",
       g.incidents7 ? `<span class="chip">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""}</span>` : ""].join("");
     const consoles = g.consoles.map(c => `<li>${c.connected ? "" : "🔴 "}${esc(c.name)} <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
+      ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
     const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
     return `<div class="site ${g.state}"><h3>${esc(g.site)}<em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
@@ -123,6 +131,13 @@ function render() {
     inc.map(i => `<tr><td class="n">${when(i.started)}</td><td>${esc(i.site)}</td><td>${esc(i.title)}</td>
       <td class="n">${i.ended > i.started ? dur(i.ended - i.started) : "event"}</td></tr>`).join("")}</tbody></table>`
     : `<div class="list"><div class="row"><div class="t muted">No incidents in the last 7 days.</div></div></div>`;
+  const acts = data.actions || [];
+  const stIcon = {approved: "⏳", running: "⏳", done: "✅", failed: "⚠️", dismissed: "✖️"};
+  $("actions").innerHTML = acts.length ? `<table><thead><tr><th>When</th><th>Site</th><th>Action</th><th>Result</th></tr></thead><tbody>${
+    acts.map(a => `<tr><td class="n">${when(a.approved_at || a.created)}</td><td>${esc(a.console)}</td>
+      <td>${stIcon[a.status] || ""} ${esc(a.title)}<br><span class="muted">${esc(a.status)}${a.approved_via ? " via " + esc(a.approved_via) : ""}</span></td>
+      <td>${esc(a.status === "running" ? "In progress…" : (a.result || ""))}</td></tr>`).join("")}</tbody></table>`
+    : `<div class="list"><div class="row"><div class="t muted">No actions yet. Suggested actions appear with problems and run only after you approve them.</div></div></div>`;
   $("foot").textContent = `Monitor running since ${when(data.started)} · uptime figures count from when the monitor started · read-only, nothing is changed in UniFi`;
 }
 
@@ -135,6 +150,21 @@ async function load() {
 }
 $("q").addEventListener("input", render);
 document.addEventListener("click", async ev => {
+  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed]");
+  if (x) {
+    let url, body, ask;
+    if (x.hasAttribute("data-approve")) { url = "api/action/approve"; body = {id: +x.dataset.approve};
+      ask = `Run this now?\n\n${x.dataset.title}`; }
+    else if (x.hasAttribute("data-dismiss")) { url = "api/action/dismiss"; body = {id: +x.dataset.dismiss}; }
+    else { url = "api/action/speedtest"; body = {host_id: x.dataset.speed, console: x.dataset.console};
+      ask = `Run a speed test on ${x.dataset.console}? It uses the connection for about a minute.`; }
+    if (ask && !confirm(ask)) return;
+    x.disabled = true;
+    try { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const j = await r.json().catch(() => ({})); if (!r.ok) alert("Not done: " + (j.why || r.status)); }
+    catch (e) { alert("Couldn't reach the monitor: " + e); }
+    load(); return;
+  }
   const b = ev.target.closest("[data-ack],[data-unack]");
   if (!b) return;
   b.disabled = true;

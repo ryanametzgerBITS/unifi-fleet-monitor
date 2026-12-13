@@ -72,9 +72,14 @@ class Alerter:
             return list(self.o.get("warning_channels") or [])
         return [c for c in ("push", "teams", "email") if c in (self.o.get("warning_channels") or [])]
 
-    def send(self, severity: str, title: str, body: str, channels: list[str] | None = None) -> None:
+    def send(self, severity: str, title: str, body: str, channels: list[str] | None = None,
+             actions: list | None = None) -> None:
         channels = self.channels_for(severity) if channels is None else channels
         head = f"{ICON.get(severity, '')} {title}".strip()
+        self._actions = actions or []
+        if self._actions:
+            body += "\nSuggested (needs your approval: tap on the alert or use the status page): " + \
+                "; ".join(a["title"] for a in self._actions) + "."
         self.sent.append((severity, head, body, channels))
         if self.dry:
             log.info("[dry run] %s -> %s: %s | %s", severity, ",".join(channels) or "-", head, body)
@@ -102,6 +107,11 @@ class Alerter:
                             "ttl": 0, "priority": "high", "channel": "alarm_stream"}
         elif severity in ("warning", "resolved"):
             data["data"] = {"push": {"interruption-level": "time-sensitive"}, "ttl": 0, "priority": "high"}
+        acts = getattr(self, "_actions", None) or []
+        if acts:
+            data.setdefault("data", {})["actions"] = [
+                {"action": f"UFM_ACT_{a['id']}", "title": f"Approve: {a['title']}"[:40],
+                 "authenticationRequired": True} for a in acts[:3]]
         for svc in services:
             _post(f"http://supervisor/core/api/services/notify/{svc}", json.dumps(data).encode(),
                   {"Authorization": f"Bearer {self.ha_token}", "Content-Type": "application/json"})

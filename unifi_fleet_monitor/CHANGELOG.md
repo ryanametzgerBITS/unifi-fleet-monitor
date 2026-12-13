@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-12)
+- Approved actions (nothing runs without your approval): alerts suggest actions with Approve buttons on the
+  phone notification and the status page. Allow-list: power-cycle the PoE switch port feeding an offline device
+  (never a port that feeds a switch), restart a device or router, run a speed test, email you an ISP ticket draft.
+  Owned consoles only; checked again before running; same action at most once per 30 minutes; every action and
+  result is listed under "Actions" and reported back to you.
+- Remembers which switch port powers each device while it's online, so it still knows once the device drops.
+- "Speed test" button for each owned router on the status page.
+
 ## 0.5.0 (2026-12-12)
 - "Likely cause" in alerts (read-only diagnosis): for internet outages, when the line was first marked down,
   repeated drops in 24 hours, rising response times, and whether other sites on the same provider are down too

@@ -107,6 +107,12 @@ class Status:
             conds = [dict(r) for r in db.execute("SELECT * FROM conditions WHERE alerted > 0 ORDER BY first_seen")]
             inc = [dict(r) for r in db.execute("SELECT * FROM incidents WHERE ended >= ? ORDER BY started DESC",
                                                (now - 7 * 86400,))]
+            try:
+                acts = [dict(r) for r in db.execute("SELECT id, created, condition_key, kind, console, title, detail, status,"
+                                                    " approved_at, approved_via, finished, result, expires FROM actions"
+                                                    " WHERE created >= ? ORDER BY id DESC", (now - 7 * 86400,))]
+            except sqlite3.OperationalError:
+                acts = []
             up = self.uptime(db, groups, now - 7 * 86400, now)
         site_of = {c["name"]: g["site"] for g in groups for c in g["consoles"]}
         for g in groups:
@@ -124,13 +130,17 @@ class Status:
             i["site"] = site_of.get(i["console"], i["console"])
         for c in conds:
             c["site"] = site_of.get(c["console"], c["console"])
+            c["proposals"] = [a for a in acts if a["condition_key"] == c["key"] and a["status"] == "proposed"
+                              and (a["expires"] or 0) > now]
         return {"now": now, "last_check": self.m.last_check, "started": self.m.started,
                 "consoles": len(self.m.summary), "consoles_up": sum(1 for c in self.m.summary if c["connected"]),
                 "devices": sum(c["devices"] for c in self.m.summary),
                 "devices_online": sum(c["devices_online"] for c in self.m.summary),
                 "problems": [c for c in conds if not c.get("acked_at")],
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
-                "sites": groups, "incidents": inc}
+                "sites": groups, "incidents": inc,
+                "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],
+                "dry_run": bool(self.m.o.get("dry_run"))}
 
     def incidents(self, start: float, end: float) -> list[dict]:
         groups = self.groups()
@@ -202,11 +212,29 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
             if token or self.client_address[0] not in ALLOWED:
                 return self._send(403, b"forbidden", "text/plain")
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(min(n, 10000)) or b"{}") or {}
+            if path.endswith("/api/action/approve") or path.endswith("/api/action/dismiss"):
+                import actions
+                ok, why = actions.decide(monitor.db_path, int(body.get("id") or 0),
+                                         path.endswith("/approve"), "status page")
+                return self._send(200 if ok else 409, json.dumps({"ok": ok, "why": why}).encode(), "application/json")
+            if path.endswith("/api/action/speedtest"):
+                import actions
+                hid = body.get("host_id")
+                host = next((h for h in monitor.hosts if h.get("id") == hid), None)
+                if not host or not host.get("owner"):
+                    return self._send(403, b"not an owned console", "text/plain")
+                from store import Store
+                st = Store(monitor.db_path)
+                a = actions.propose_speedtest(st, hid, body.get("console") or "")
+                st.db.close()
+                ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
+                return self._send(200, json.dumps({"ok": ok, "why": why}).encode(), "application/json")
             if not (path.endswith("/api/ack") or path.endswith("/api/unack")):
                 return self._send(404, b"not found", "text/plain")
             try:
-                n = int(self.headers.get("Content-Length") or 0)
-                key = (json.loads(self.rfile.read(min(n, 10000)) or b"{}") or {}).get("key")
+                key = body.get("key")
                 if not key:
                     return self._send(400, b"key missing", "text/plain")
                 db = sqlite3.connect(str(monitor.db_path), timeout=10)

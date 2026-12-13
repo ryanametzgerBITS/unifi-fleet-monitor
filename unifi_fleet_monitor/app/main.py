@@ -18,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from alerts import Alerter  # noqa: E402
 from api import ApiError, AuthError, SiteManager  # noqa: E402
-from checks import Condition, deep_checks, fast_checks, local  # noqa: E402
+from checks import Condition, deep_checks, fast_checks, host_name, local  # noqa: E402
 from rules import Rules  # noqa: E402
 from store import Store  # noqa: E402
 from web import serve  # noqa: E402
+import actions  # noqa: E402
 
 log = logging.getLogger("monitor")
 
@@ -68,8 +69,13 @@ class Monitor:
                     self.store.mark_alerted(c.key, now, 2)   # existed before the monitor started: no page
                 else:
                     self.store.mark_alerted(c.key, now, 1)
-                    self.alerter.send(c.severity, c.title,
-                                      f"{c.detail}\nFirst seen {local(row['first_seen'])}.")
+                    props = []
+                    try:
+                        props = actions.propose(self.store, c, {host_name(h): h for h in self.hosts})
+                    except Exception:  # noqa: BLE001
+                        log.exception("proposing actions failed")
+                    self.alerter.send(c.severity, c.title, f"{c.detail}\nFirst seen {local(row['first_seen'])}.",
+                                      actions=props)
         for row in self.store.conditions():
             if row["key"] in seen or row["family"] not in families_ok:
                 continue
@@ -81,6 +87,7 @@ class Monitor:
                                   f"Back to normal at {local(now)}; lasted about {fmt_dur(now - row['first_seen'])} "
                                   f"(from {local(row['first_seen'])}).",
                                   channels=self.alerter.channels_for(row["severity"]))
+            actions.expire_for(self.store, row["key"])
             self.store.resolve(row, now, record=confirmed)
         self.store.commit()
 
@@ -130,8 +137,11 @@ class Monitor:
         if not self.hosts:
             return
         now = time.time()
+        def remember(hid, devices):
+            sta, err = self.api.connector_get(hid, "network/api/s/default/stat/sta")
+            actions.refresh_uplinks(self.store, hid, devices, (sta or {}).get("data") or [] if not err else [])
         conds, events, ok = deep_checks(self.api, self.rules, self.store, self.hosts,
-                                        int(self.o.get("deep_poll_minutes") or 5) * 60)
+                                        int(self.o.get("deep_poll_minutes") or 5) * 60, on_devices=remember)
         self.process(conds, ok, now)
         self.events(events, now)
 
@@ -223,9 +233,13 @@ class Monitor:
                 self.store.set_meta("digest_day", today)
                 if not self.baseline:
                     self.digest()
+            try:
+                actions.run_pending(self)
+            except Exception:  # noqa: BLE001
+                log.exception("running actions failed")
             if once:
                 return
-            time.sleep(max(5, min(next_fast, next_deep) - time.time()))
+            time.sleep(max(5, min(next_fast, next_deep, time.time() + 15) - time.time()))
 
 
 def main() -> None:
@@ -243,6 +257,11 @@ def main() -> None:
         serve(m, 8099)
     except OSError as e:
         log.error("Status page couldn't start: %s", e)
+    try:
+        from ha_events import listen
+        listen(m)
+    except Exception as e:  # noqa: BLE001
+        log.error("Phone approval buttons unavailable: %s", e)
     token = (opts.get("report_api_token") or "").strip()
     if token:
         try:

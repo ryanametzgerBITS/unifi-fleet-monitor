@@ -1,5 +1,5 @@
 name: UniFi Fleet Monitor
-version: "0.5.0"
+version: "0.6.0"
 slug: unifi_fleet_monitor
 description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
 url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor

@@ -102,6 +102,23 @@ class SiteManager:
                 err = str(getattr(e, "reason", e))
         return None, err
 
+    def connector_post(self, host_id: str, path: str, body: dict):
+        """Send a command to a console through the connector. Used only by approved actions (actions.py)."""
+        url = f"{BASE}/v1/connector/consoles/{host_id}/proxy/{path}"
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"X-API-Key": self._key, "Accept": "application/json",
+                                              "Content-Type": "application/json"})
+        try:
+            return self._open(req), None
+        except urllib.error.HTTPError as e:
+            try:
+                why = e.read().decode(errors="replace")[:200]
+            except Exception:  # noqa: BLE001
+                why = ""
+            return None, f"HTTP {e.code} {why}".strip()
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            return None, str(getattr(e, "reason", e))
+
     def connector_get(self, host_id: str, path: str):
         url = f"{BASE}/v1/connector/consoles/{host_id}/proxy/{path}"
         return self._connector(urllib.request.Request(
