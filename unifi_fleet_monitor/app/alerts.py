@@ -9,6 +9,7 @@ import logging
 import os
 import smtplib
 import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
@@ -25,12 +26,43 @@ def _post(url: str, data: bytes, headers: dict, timeout: int = 20) -> int:
         return r.status
 
 
+def _get_json(url: str, headers: dict, timeout: int = 20):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
+        return json.loads(r.read().decode() or "null")
+
+
 class Alerter:
     def __init__(self, opts: dict):
         self.o = opts
         self.dry = bool(opts.get("dry_run"))
         self.ha_token = os.environ.get("SUPERVISOR_TOKEN")
         self.sent: list[tuple] = []   # for local dry runs
+        self.push_services = self._check_push()
+
+    def _check_push(self) -> list[str]:
+        """Match the configured phone names against Home Assistant's real notify actions, log what exists,
+        and fall back to the only phone if the configured name is wrong."""
+        wanted = [s.split(".", 1)[1] if s.startswith("notify.") else s for s in self.o.get("ha_notify_services") or []]
+        if not wanted or not self.ha_token:
+            return wanted
+        try:
+            domains = _get_json("http://supervisor/core/api/services", {"Authorization": f"Bearer {self.ha_token}"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Couldn't list Home Assistant notify actions (%s); using %s as set", type(e).__name__, wanted)
+            return wanted
+        notify = next((d.get("services") or {} for d in domains or [] if d.get("domain") == "notify"), {})
+        phones = sorted(n for n in notify if n.startswith("mobile_app_"))
+        good = [w for w in wanted if w in notify]
+        bad = [w for w in wanted if w not in notify]
+        if bad:
+            log.warning("Phone push: %s not found in Home Assistant. Phones available: %s",
+                        ", ".join(bad), ", ".join(phones) or "none (is the Home Assistant app set up on your phone?)")
+            if not good and len(phones) == 1:
+                log.warning("Using the only phone, %s. Put that name in ha_notify_services to silence this.", phones[0])
+                good = phones
+        if good:
+            log.info("Phone push goes to: %s", ", ".join(good))
+        return good
 
     # --------------------------------------------------------------- routing
     def channels_for(self, severity: str) -> list[str]:
@@ -50,12 +82,18 @@ class Alerter:
         for ch in channels:
             try:
                 getattr(self, f"_{ch}")(severity, head, body)
+            except urllib.error.HTTPError as e:
+                try:
+                    why = e.read().decode(errors="replace")[:300]
+                except Exception:  # noqa: BLE001
+                    why = ""
+                log.warning("%s alert failed: HTTP %s %s", ch, e.code, why)
             except Exception as e:  # noqa: BLE001 - one bad channel must not block the others
                 log.warning("%s alert failed: %s", ch, type(e).__name__ + ": " + str(e)[:200])
 
     # --------------------------------------------------------------- channels
     def _push(self, severity: str, head: str, body: str) -> None:
-        services = self.o.get("ha_notify_services") or []
+        services = self.push_services
         if not services or not self.ha_token:
             return
         data: dict = {"title": head, "message": body}
@@ -65,7 +103,6 @@ class Alerter:
         elif severity in ("warning", "resolved"):
             data["data"] = {"push": {"interruption-level": "time-sensitive"}, "ttl": 0, "priority": "high"}
         for svc in services:
-            svc = svc.split(".", 1)[1] if svc.startswith("notify.") else svc
             _post(f"http://supervisor/core/api/services/notify/{svc}", json.dumps(data).encode(),
                   {"Authorization": f"Bearer {self.ha_token}", "Content-Type": "application/json"})
 
