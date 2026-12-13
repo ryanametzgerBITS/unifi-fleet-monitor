@@ -3,7 +3,8 @@ header X-API-KEY). Tickets are only created by an approved action (actions.py); 
 monitor comments on the ticket and closes it. The key is never logged.
 
 Customers are never contacted: the ticket contact is always Ryan (atera_contact_email; no ticket without it) and
-every comment is an internal note.
+every comment is an internal note. Atera allows an email under one customer only, so to file a ticket under a client
+add yourself there with a +tag of your address (you+acme@domain); otherwise it's filed under your own customer.
 
 Site -> Atera customer: the `atera_customers` option ("Console name | Atera customer name") wins; otherwise the
 customer whose name best matches the start of the site name. A connection check at start-up logs the mapping.
@@ -88,17 +89,29 @@ class Atera:
                 or key.startswith(str(c.get("CustomerName", "")).casefold().split(" ")[0])]
         return hits[0] if len(hits) == 1 else None
 
+    def _mine(self) -> list:
+        """Ryan's contact records: his own address, or the same address with a +tag
+        (you+acme@... under Acme), since Atera allows one email per customer."""
+        email = (self.o.get("atera_contact_email") or "").strip().casefold()
+        if not email:
+            return []
+        return [c for c in self._all("/contacts") if _base(c.get("Email")) == _base(email)]
+
     def contact_for(self, customer: dict) -> dict:
-        """The ticket contact is ALWAYS Ryan (atera_contact_email), never a client's contact, so Atera never emails
-        the customer. Prefer Ryan's contact record under this client's customer (files the ticket under the
-        client); otherwise his record under any customer (e.g. Butcher IT)."""
+        """The ticket contact is ALWAYS Ryan (atera_contact_email or a +tag of it), never a client's contact, so
+        Atera never emails the customer. Prefer your record under this client's customer (files the ticket under the
+        client); otherwise his exact address under any customer (e.g. Butcher IT)."""
         email = (self.o.get("atera_contact_email") or "").strip().casefold()
         if not email:
             raise AteraError("atera_contact_email isn't set; tickets are only created with you as the contact")
-        mine = [c for c in self._all("/contacts") if str(c.get("Email") or "").strip().casefold() == email]
-        if not mine:
+        mine = self._mine()
+        here = [c for c in mine if c.get("CustomerID") == customer.get("CustomerID")]
+        if here:
+            return here[0]
+        exact = [c for c in mine if str(c.get("Email") or "").strip().casefold() == email]
+        if not exact:
             raise AteraError(f"no Atera contact with the email {self.o.get('atera_contact_email')}; add yourself as a contact in Atera")
-        return next((c for c in mine if c.get("CustomerID") == customer.get("CustomerID")), mine[0])
+        return exact[0]
 
     # --------------------------------------------------------------- tickets
     def create_ticket(self, customer: dict, title: str, description: str, site_down: bool) -> int:
@@ -132,15 +145,32 @@ class Atera:
         if not email:
             lines.append("  atera_contact_email isn't set: no tickets will be created until it is (you're always the contact).")
         else:
-            mine = [c for c in self._all("/contacts") if str(c.get("Email") or "").strip().casefold() == email.casefold()]
-            lines.append(f"  Ticket contact {email}: " + (f"found under {', '.join(sorted({str(c.get('CustomerName')) for c in mine}))}"
-                                                         if mine else "NOT FOUND in Atera contacts (add yourself)"))
+            names = {c.get("CustomerID"): c.get("CustomerName") for c in cs}
+            mine = self._mine()
+            exact = [c for c in mine if str(c.get("Email") or "").strip().casefold() == email.casefold()]
+            lines.append(f"  Ticket contact {email}: " + (f"found under {', '.join(sorted({str(c.get('CustomerName') or names.get(c.get('CustomerID'), c.get('CustomerID'))) for c in exact}))}"
+                                                         if exact else "NOT FOUND in Atera contacts (add yourself)"))
+            by_cust = {c.get("CustomerID"): c.get("Email") for c in mine}
         for g in groups:
             if not g.get("client"):
                 continue
             c = self.customer_for(g["site"], [x["name"] for x in g.get("consoles") or []])
-            lines.append(f"  {g['site']} -> {c.get('CustomerName') if c else 'NO MATCH (add it to atera_customers)'}")
+            if not c:
+                lines.append(f"  {g['site']} -> NO MATCH (add it to atera_customers)")
+                continue
+            filed = (f"filed under it (contact {by_cust[c.get('CustomerID')]})" if email and c.get("CustomerID") in by_cust
+                     else "filed under your own customer (no +tag contact of yours there)")
+            lines.append(f"  {g['site']} -> {c.get('CustomerName')}: {filed}")
         return "\n".join(lines)
+
+
+def _base(email) -> str:
+    """you+acme@x.com -> you@x.com (lowercase)."""
+    e = str(email or "").strip().casefold()
+    if "@" not in e:
+        return e
+    local, dom = e.rsplit("@", 1)
+    return local.split("+", 1)[0] + "@" + dom
 
 
 def _ticket_id(r) -> int | None:

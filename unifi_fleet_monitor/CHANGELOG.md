@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 (2026-12-13)
+- Atera: a contact with a plus-tag of your address (you+acme@domain) under a client's customer counts as you,
+  so tickets can be filed under that client (Atera allows one email per customer). Without one, the ticket is
+  filed under your own customer. The start-up check shows which applies per client site.
+
 ## 0.9.1 (2026-12-13)
 - Atera: customers are never contacted. The ticket contact is always you (new `atera_contact_email`; no ticket
   without it), the client's name is in the title, and all comments are internal notes.
