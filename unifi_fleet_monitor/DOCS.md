@@ -95,8 +95,8 @@ the status page and sent to you. With `dry_run: true` actions are logged instead
 Create an API key in Atera (Admin → API) and paste it into `atera_api_key`, and put your own email in
 `atera_contact_email`. **Customers are never contacted:** every ticket uses you as its contact (no ticket is
 created without `atera_contact_email`), the client's name goes in the title, and all comments, including the
-"Resolved" note, are internal notes. Tickets are filed under your own customer record (where your exact
-address is a contact). Atera allows an email address under one customer only, so to file a client's tickets under
+"Resolved" note, are internal notes. Put your company's Atera customer name in `atera_own_customer`: tickets
+go there when a client has no contact of yours, and for client sites with no matching Atera customer. Atera allows an email address under one customer only, so to file a client's tickets under
 that client, add yourself as a contact there with a plus-tag of your address, e.g. `you+acme@yourdomain.com`
 (no alias or mailbox needed: Microsoft 365 and Gmail deliver plus-addresses to your normal inbox). The monitor
 treats any `+tag` of `atera_contact_email` as you.

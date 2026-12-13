@@ -89,6 +89,15 @@ class Atera:
                 or key.startswith(str(c.get("CustomerName", "")).casefold().split(" ")[0])]
         return hits[0] if len(hits) == 1 else None
 
+    def own_customer(self) -> dict | None:
+        """Your own company's Atera customer (atera_own_customer): where tickets go when a client has no +tag
+        contact of yours, or a site has no matching customer."""
+        name = (self.o.get("atera_own_customer") or "").strip().casefold()
+        if not name:
+            return None
+        return next((c for c in self.customers() if str(c.get("CustomerName", "")).strip().casefold() == name
+                     or str(c.get("CustomerID")) == name), None)
+
     def _mine(self) -> list:
         """Ryan's contact records: his own address, or the same address with a +tag
         (you+acme@... under Acme), since Atera allows one email per customer."""
@@ -108,15 +117,24 @@ class Atera:
         here = [c for c in mine if c.get("CustomerID") == customer.get("CustomerID")]
         if here:
             return here[0]
+        own = self.own_customer()
+        if own:
+            there = [c for c in mine if c.get("CustomerID") == own.get("CustomerID")]
+            if there:
+                return there[0]
         exact = [c for c in mine if str(c.get("Email") or "").strip().casefold() == email]
         if not exact:
-            raise AteraError(f"no Atera contact with the email {self.o.get('atera_contact_email')}; add yourself as a contact in Atera")
+            raise AteraError(f"no contact of yours under {customer.get('CustomerName')} or your own customer; "
+                             "add yourself (with a +tag of your email) in Atera")
         return exact[0]
 
     # --------------------------------------------------------------- tickets
-    def create_ticket(self, customer: dict, title: str, description: str, site_down: bool) -> int:
+    def create_ticket(self, customer: dict, title: str, description: str, site_down: bool, site: str = "") -> int:
         contact = self.contact_for(customer)
-        body = {"TicketTitle": f"[{customer.get('CustomerName')}] {title}"[:200], "Description": description,
+        self.filed_under = (contact.get("CustomerName")
+                            or next((c.get("CustomerName") for c in self.customers() if c.get("CustomerID") == contact.get("CustomerID")),
+                                    customer.get("CustomerName")))
+        body = {"TicketTitle": f"[{site or customer.get('CustomerName')}] {title}"[:200], "Description": description,
                 "TicketPriority": "Critical" if site_down else "High",
                 "TicketImpact": "Site Down" if site_down else "Major",
                 "TicketStatus": "Open", "TicketType": "Incident", "EndUserID": contact["EndUserID"]}
@@ -151,15 +169,23 @@ class Atera:
             lines.append(f"  Ticket contact {email}: " + (f"found under {', '.join(sorted({str(c.get('CustomerName') or names.get(c.get('CustomerID'), c.get('CustomerID'))) for c in exact}))}"
                                                          if exact else "NOT FOUND in Atera contacts (add yourself)"))
             by_cust = {c.get("CustomerID"): c.get("Email") for c in mine}
+            own = self.own_customer()
+            if self.o.get("atera_own_customer") and not own:
+                lines.append(f"  atera_own_customer '{self.o.get('atera_own_customer')}' doesn't match any Atera customer name")
+            elif own:
+                lines.append(f"  Your own customer: {own.get('CustomerName')}" + ("" if own.get("CustomerID") in by_cust
+                             else " (NO contact of yours there: add yourself with a +tag)"))
         for g in groups:
             if not g.get("client"):
                 continue
             c = self.customer_for(g["site"], [x["name"] for x in g.get("consoles") or []])
+            own = self.own_customer() if email else None
             if not c:
-                lines.append(f"  {g['site']} -> NO MATCH (add it to atera_customers)")
+                lines.append(f"  {g['site']} -> NO MATCH: " + (f"filed under {own.get('CustomerName')}" if own
+                             else "no ticket possible (add it to atera_customers or set atera_own_customer)"))
                 continue
             filed = (f"filed under it (contact {by_cust[c.get('CustomerID')]})" if email and c.get("CustomerID") in by_cust
-                     else "filed under your own customer (no +tag contact of yours there)")
+                     else f"filed under {own.get('CustomerName') if own else 'your own customer'} (no +tag contact of yours there)")
             lines.append(f"  {g['site']} -> {c.get('CustomerName')}: {filed}")
         return "\n".join(lines)
 

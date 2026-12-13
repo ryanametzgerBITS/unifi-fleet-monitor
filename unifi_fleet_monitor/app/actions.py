@@ -303,14 +303,14 @@ def _atera(m, r, t: dict) -> None:
     try:
         if r["kind"] == "atera_test":
             site = t.get("console") or ""
-            cust = at.customer_for(site)
+            cust = at.customer_for(site) or at.own_customer()
             if not cust:
                 return _finish(m, r, False, f"No Atera customer matches {site}; add it to atera_customers.")
             steps = []
             tid = at.create_ticket(cust, "TEST from UniFi Fleet Monitor (safe to ignore)",
                                    "Test ticket created to check the monitor's Atera connection. It will be "
-                                   "commented on and closed automatically.", site_down=False)
-            steps.append(f"created ticket #{tid} for {cust.get('CustomerName')}")
+                                   "commented on and closed automatically.", site_down=False, site=site)
+            steps.append(f"created ticket #{tid} under {at.filed_under}")
             try:
                 at.comment(tid, "Test comment from the UniFi Fleet Monitor.")
                 steps.append("added a comment")
@@ -326,15 +326,16 @@ def _atera(m, r, t: dict) -> None:
         cond = m.store.condition(r["condition_key"]) if r["condition_key"] else None
         if not cond:
             return _finish(m, r, True, "Not needed any more: the problem cleared before the ticket was created.")
-        cust = at.customer_for(cond["console"])
+        cust = at.customer_for(cond["console"]) or at.own_customer()
         if not cust:
             return _finish(m, r, False, f"No Atera customer matches {cond['console']}; add it to atera_customers.")
         site_down = "SITE DOWN" in (cond["title"] or "") or cond["check_name"] in ("primary_wan_down",)
         tid = at.create_ticket(cust, cond["title"], f"{cond['detail']}\n\nFirst seen {local(cond['first_seen'])}. "
-                               f"Created by the UniFi Fleet Monitor (approved via {r['approved_via']}).", site_down)
+                               f"Created by the UniFi Fleet Monitor (approved via {r['approved_via']}).", site_down,
+                               site=cond["console"])
         m.store.db.execute("INSERT OR REPLACE INTO atera_tickets VALUES (?,?,?)", (r["condition_key"], tid, time.time()))
         m.store.commit()
-        return _finish(m, r, True, f"Atera ticket #{tid} created for {cust.get('CustomerName')}. "
+        return _finish(m, r, True, f"Atera ticket #{tid} created under {at.filed_under}. "
                                    "It will be commented on and closed when the problem clears.")
     except AteraError as e:
         return _finish(m, r, False, f"Atera refused: {e}")
