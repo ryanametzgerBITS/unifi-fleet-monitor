@@ -254,7 +254,8 @@ class Monitor:
 
 
 SECRET_HINTS = {   # field: (description of a good value, test)
-    "atera_api_key": ("usually 32 letters/digits", lambda v: len(v) == 32 and v.isalnum()),
+    "atera_api_key": ("32 letters/digits or a long token in three dot-separated parts",
+                      lambda v: (len(v) == 32 and v.isalnum()) or (v.count(".") == 2 and len(v) > 100 and " " not in v)),
     "smtp_password": ("a Brevo SMTP key starting xsmtpsib-", lambda v: v.startswith("xsmtpsib-")),
     "site_manager_api_key": ("about 32+ characters", lambda v: len(v) >= 30),
     "report_api_token": ("set", lambda v: len(v) >= 16),

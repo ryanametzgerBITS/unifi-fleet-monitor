@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6 (2026-12-13)
+- Atera: newer API keys are long tokens (about 460 characters) sent as "Authorization: Bearer". The add-on now
+  sends the key both ways, so old short keys and new long ones both work. The start-up check recognizes both.
+
 ## 0.9.5 (2026-12-13)
 - Start-up log describes each secret setting (length, stray spaces, whether it looks like the right kind of key),
   never the value, to catch a field changed by browser autofill or a bad paste.

@@ -42,7 +42,10 @@ class Atera:
         url = BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
-                                     headers={"X-API-KEY": self._key, "Accept": "application/json",
+                                     headers={"X-API-KEY": self._key,
+                                              # newer Atera keys are long JWTs sent as a bearer token
+                                              "Authorization": f"Bearer {self._key}",
+                                              "Accept": "application/json",
                                               "Content-Type": "application/json",
                                               # Atera's Cloudflare blocks Python's default agent (error 1010)
                                               "User-Agent": USER_AGENT})
