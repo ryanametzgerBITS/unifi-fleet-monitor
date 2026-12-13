@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 (2026-12-13)
+- Sites grouped into "Clients" and "Other monitored sites" on the status page (and in the sites panel), from the
+  new client_sites setting: one entry per client, matching any console name that contains it.
+
 ## 0.7.1 (2026-12-13)
 - Incidents show in red: the incidents tile, each site's incident chip and the incident table rows.
 

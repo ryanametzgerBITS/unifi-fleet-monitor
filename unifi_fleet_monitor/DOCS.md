@@ -65,6 +65,7 @@ contains the text):
 | `suppress` | `Console name \| Device name` | a device that's offline on purpose |
 | `min_outage_minutes` | `Console name \| 30` | a site with known short outages: alert only past that many minutes |
 | `primary_wan` | `Console name \| WAN` | which WAN is the main internet line, when its failover priority says otherwise |
+| `client_sites` | `Client name` | sites shown under "Clients" on the status page (the rest are "Other monitored sites") |
 | `gateway_memory_limits` | `Console name \| 95` | gateway memory alert limit for that site (%) |
 
 Advanced: a `rules.yaml` in `/addon_configs/<id>_unifi_fleet_monitor/` (same format as

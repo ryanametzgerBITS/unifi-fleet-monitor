@@ -1,5 +1,5 @@
 name: UniFi Fleet Monitor
-version: "0.7.1"
+version: "0.8.0"
 slug: unifi_fleet_monitor
 description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
 url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor
@@ -51,6 +51,7 @@ options:
   dry_run: false
   notify_on_start: true
   report_api_token: ""
+  client_sites: []
   suppress: []
   min_outage_minutes: []
   primary_wan: []
@@ -83,6 +84,8 @@ schema:
   dry_run: bool
   notify_on_start: bool?
   report_api_token: password?
+  client_sites:
+    - str
   suppress:
     - str
   min_outage_minutes:

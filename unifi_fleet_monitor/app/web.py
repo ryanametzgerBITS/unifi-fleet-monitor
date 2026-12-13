@@ -65,7 +65,10 @@ class Status:
         out = []
         for consoles in by.values():
             consoles.sort(key=lambda c: (c.get("wan") is None, c["name"]))
-            out.append({"site": _label([c["name"] for c in consoles]), "consoles": consoles})
+            label = _label([c["name"] for c in consoles])
+            pats = [str(p).strip().casefold() for p in self.m.o.get("client_sites") or [] if str(p).strip()]
+            client = any(p in n.casefold() for p in pats for n in [label] + [c["name"] for c in consoles])
+            out.append({"site": label, "consoles": consoles, "client": client})
         return sorted(out, key=lambda g: g["site"].casefold())
 
     def coverage(self, db, start: float, end: float) -> tuple[float, float | None]:
@@ -140,7 +143,7 @@ class Status:
                 "devices_online": sum(c["devices_online"] for c in self.m.summary),
                 "problems": [c for c in conds if not c.get("acked_at")],
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
-                "sites": groups, "incidents": inc,
+                "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
                 "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],
                 "dry_run": bool(self.m.o.get("dry_run"))}
 
