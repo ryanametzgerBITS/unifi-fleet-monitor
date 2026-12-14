@@ -155,10 +155,15 @@ class Atera:
         option fields take the option's ID; a setting may be "Name|ID" (the name is only for the result) or just
         an ID or a name. Never fails the ticket: returns a short note for the result instead."""
         done, failed = [], []
-        for field, opt, default in (("Product Family", "atera_product_family", "Service Requests"),
-                                    ("Product", "atera_product", "Other")):
+        # Product first: setting it fills in its Product Family too (Atera answers "ParentId is missing" when
+        # the family is set on its own), so the family is only set directly when no Product is configured.
+        for field, opt, default in (("Product", "atera_product", "Other"),
+                                    ("Product Family", "atera_product_family", "Service Requests")):
             raw = str(self.o.get(opt, default) or "").strip()
             if not raw:
+                continue
+            if field == "Product Family" and any(d.startswith("Product:") for d in done):
+                done.insert(0, f"Product Family: {raw.partition('|')[0].strip()}")
                 continue
             name, _, oid = raw.partition("|")
             name, value = name.strip(), (oid.strip() or name.strip())

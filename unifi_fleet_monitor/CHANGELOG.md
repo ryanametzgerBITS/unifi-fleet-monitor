@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.10 (2026-12-14)
+- Atera: set the Product first; it fills in its Product Family by itself (setting the family on its own gave
+  "ParentId is missing"). Verified on ticket #1334: Service Requests / Other.
+
 ## 0.9.9 (2026-12-13)
 - Atera Product Family / Product: Atera wants the option's ID, not its name ("Could not parse value"). The
   settings now take "Name|ID" (the name is shown in results). Also tries a second request format.
