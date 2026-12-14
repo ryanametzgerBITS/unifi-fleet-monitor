@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.11 (2026-12-14)
+- Suppressed devices that are offline are left out of device counts, offline lists and the device inventory
+  (e.g. removed gear that Site Manager still lists). They show up again if they come back online.
+
 ## 0.9.10 (2026-12-14)
 - Atera: set the Product first; it fills in its Product Family by itself (setting the family on its own gave
   "ParentId is missing"). Verified on ticket #1334: Service Requests / Other.

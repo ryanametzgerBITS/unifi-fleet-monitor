@@ -289,6 +289,10 @@ def _summary(hosts, sites, groups, names, rules) -> list:
         hid, name = h["id"], names[h["id"]]
         dl = devs.get(hid) or []
         model = next((d.get("model") for d in dl if d.get("isConsole")), None) or (rs.get("hardware") or {}).get("shortname")
+        # suppressed devices that are offline (removed gear Site Manager still lists, dev kit, ...) are left out of
+        # the counts and lists entirely; they reappear if they come back online
+        dl = [d for d in dl if d.get("isConsole") or d.get("status") == "online"
+              or not rules.suppressed("device_offline", name, d.get("name") or d.get("model") or "")]
         offline = []
         for d in dl:
             if d.get("status") != "online" and not d.get("isConsole"):
