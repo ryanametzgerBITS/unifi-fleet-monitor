@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9 (2026-12-13)
+- Atera Product Family / Product: Atera wants the option's ID, not its name ("Could not parse value"). The
+  settings now take "Name|ID" (the name is shown in results). Also tries a second request format.
+
 ## 0.9.8 (2026-12-13)
 - Atera: new tickets get Product Family "Service Requests" and Product "Other" (settings atera_product_family and
   atera_product; leave empty to skip). Atera's web page needs both to close a ticket. If Atera refuses, the

@@ -101,8 +101,9 @@ that client, add yourself as a contact there with a plus-tag of your address, e.
 (no alias or mailbox needed: Microsoft 365 and Gmail deliver plus-addresses to your normal inbox). The monitor
 treats any `+tag` of `atera_contact_email` as you.
 
-New tickets get Product Family `atera_product_family` (default "Service Requests") and Product `atera_product`
-(default "Other"); Atera's web page needs both before a ticket can be closed there.
+New tickets get a Product Family (`atera_product_family`) and Product (`atera_product`); Atera's web page needs
+both before a ticket can be closed there. Atera wants each option's ID, so enter `Name|ID`, e.g.
+`Service Requests|<option id>`. Leave a setting empty to skip it.
 
 At start-up the log shows "Atera connected: N customers", whether your contact was found, and which client site
 matched which Atera customer and whether its tickets are filed under it or under your own customer. For any site shown as NO MATCH, add `Console name | Atera customer name` to

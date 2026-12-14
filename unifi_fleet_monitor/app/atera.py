@@ -151,20 +151,34 @@ class Atera:
         return tid
 
     def set_fields(self, ticket_id: int) -> str:
-        """Set the ticket's Product Family / Product custom fields (atera_product_family, atera_product). Never
-        fails the ticket: returns a short note for the result instead."""
+        """Set the ticket's Product Family / Product custom fields (atera_product_family, atera_product). Atera's
+        option fields take the option's ID; a setting may be "Name|ID" (the name is only for the result) or just
+        an ID or a name. Never fails the ticket: returns a short note for the result instead."""
         done, failed = [], []
         for field, opt, default in (("Product Family", "atera_product_family", "Service Requests"),
                                     ("Product", "atera_product", "Other")):
-            value = self.o.get(opt, default)
-            if not value:
+            raw = str(self.o.get(opt, default) or "").strip()
+            if not raw:
                 continue
-            try:
-                self._req("PUT", f"/customvalues/ticketfield/{ticket_id}/{urllib.parse.quote(field)}", {"Value": value})
-                done.append(f"{field}: {value}")
-            except AteraError as e:
-                failed.append(f"{field} ({e})")
-                log.warning("Atera ticket %s: couldn't set %s: %s", ticket_id, field, e)
+            name, _, oid = raw.partition("|")
+            name, value = name.strip(), (oid.strip() or name.strip())
+            path = f"/customvalues/ticketfield/{ticket_id}/{urllib.parse.quote(field)}"
+            err = None
+            for body in ({"Value": value}, value):     # documented shape first, then a bare JSON string
+                try:
+                    self._req("PUT", path, body)
+                    err = None
+                    break
+                except AteraError as e:
+                    err = e
+                    if "parse" not in str(e).lower():
+                        break
+            if err is None:
+                done.append(f"{field}: {name}")
+            else:
+                hint = "" if oid else " (use Name|ID from Atera in the setting)"
+                failed.append(f"{field} ({err}){hint}")
+                log.warning("Atera ticket %s: couldn't set %s: %s", ticket_id, field, err)
         out = ""
         if done:
             out += "set " + ", ".join(done)
