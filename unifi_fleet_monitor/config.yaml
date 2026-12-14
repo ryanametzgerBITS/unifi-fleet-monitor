@@ -1,5 +1,5 @@
 name: UniFi Fleet Monitor
-version: "0.9.7"
+version: "0.9.8"
 slug: unifi_fleet_monitor
 description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
 url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor
@@ -56,6 +56,8 @@ options:
   atera_customers: []
   atera_contact_email: ""
   atera_own_customer: ""
+  atera_product_family: "Service Requests"
+  atera_product: "Other"
   atera_technician_email: ""
   suppress: []
   min_outage_minutes: []
@@ -96,6 +98,8 @@ schema:
     - str
   atera_contact_email: str?
   atera_own_customer: str?
+  atera_product_family: str?
+  atera_product: str?
   atera_technician_email: str?
   suppress:
     - str

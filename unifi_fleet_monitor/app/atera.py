@@ -150,6 +150,28 @@ class Atera:
             raise AteraError(f"Atera didn't return a ticket number ({str(r)[:150]})")
         return tid
 
+    def set_fields(self, ticket_id: int) -> str:
+        """Set the ticket's Product Family / Product custom fields (atera_product_family, atera_product). Never
+        fails the ticket: returns a short note for the result instead."""
+        done, failed = [], []
+        for field, opt, default in (("Product Family", "atera_product_family", "Service Requests"),
+                                    ("Product", "atera_product", "Other")):
+            value = self.o.get(opt, default)
+            if not value:
+                continue
+            try:
+                self._req("PUT", f"/customvalues/ticketfield/{ticket_id}/{urllib.parse.quote(field)}", {"Value": value})
+                done.append(f"{field}: {value}")
+            except AteraError as e:
+                failed.append(f"{field} ({e})")
+                log.warning("Atera ticket %s: couldn't set %s: %s", ticket_id, field, e)
+        out = ""
+        if done:
+            out += "set " + ", ".join(done)
+        if failed:
+            out += ("; " if out else "") + "couldn't set " + ", ".join(failed)
+        return out
+
     def comment(self, ticket_id: int, text: str) -> None:
         body = {"CommentText": text, "CommentTimestampUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "TechnicianCommentDetails": {"IsInternal": True}}   # internal note: never sent to the customer

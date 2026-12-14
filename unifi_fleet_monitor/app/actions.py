@@ -311,6 +311,9 @@ def _atera(m, r, t: dict) -> None:
                                    "Test ticket created to check the monitor's Atera connection. It will be "
                                    "commented on and closed automatically.", site_down=False, site=site)
             steps.append(f"created ticket #{tid} under {at.filed_under}")
+            f = at.set_fields(tid)
+            if f:
+                steps.append(f.replace("couldn't set", "FAILED to set"))
             try:
                 at.comment(tid, "Test comment from the UniFi Fleet Monitor.")
                 steps.append("added a comment")
@@ -333,9 +336,10 @@ def _atera(m, r, t: dict) -> None:
         tid = at.create_ticket(cust, cond["title"], f"{cond['detail']}\n\nFirst seen {local(cond['first_seen'])}. "
                                f"Created by the UniFi Fleet Monitor (approved via {r['approved_via']}).", site_down,
                                site=cond["console"])
+        fields = at.set_fields(tid)
         m.store.db.execute("INSERT OR REPLACE INTO atera_tickets VALUES (?,?,?)", (r["condition_key"], tid, time.time()))
         m.store.commit()
-        return _finish(m, r, True, f"Atera ticket #{tid} created under {at.filed_under}. "
+        return _finish(m, r, True, f"Atera ticket #{tid} created under {at.filed_under}" + (f" ({fields})" if fields else "") + ". "
                                    "It will be commented on and closed when the problem clears.")
     except AteraError as e:
         return _finish(m, r, False, f"Atera refused: {e}")

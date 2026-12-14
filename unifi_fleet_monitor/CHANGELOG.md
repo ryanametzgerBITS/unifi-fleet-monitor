@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.8 (2026-12-13)
+- Atera: new tickets get Product Family "Service Requests" and Product "Other" (settings atera_product_family and
+  atera_product; leave empty to skip). Atera's web page needs both to close a ticket. If Atera refuses, the
+  ticket is still created and the result says so.
+
 ## 0.9.7 (2026-12-13)
 - Atera: accept the new ticket number when Atera returns it as text ({"ActionID": "1331"}). Before, the ticket
   was created but reported as failed, and was never commented on or closed.
