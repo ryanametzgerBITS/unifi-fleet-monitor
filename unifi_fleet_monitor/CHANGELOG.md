@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7 (2026-12-13)
+- Atera: accept the new ticket number when Atera returns it as text ({"ActionID": "1331"}). Before, the ticket
+  was created but reported as failed, and was never commented on or closed.
+
 ## 0.9.6 (2026-12-13)
 - Atera: newer API keys are long tokens (about 460 characters) sent as "Authorization: Bearer". The add-on now
   sends the key both ways, so old short keys and new long ones both work. The start-up check recognizes both.

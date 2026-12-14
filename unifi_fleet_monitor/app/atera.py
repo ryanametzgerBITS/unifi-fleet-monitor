@@ -206,12 +206,18 @@ def _base(email) -> str:
 
 
 def _ticket_id(r) -> int | None:
-    if isinstance(r, int):
-        return r
+    """Atera returns the new ticket's number in various shapes, e.g. {"ActionID": "1331"} (a string)."""
+    def num(v):
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            return v
+        if isinstance(v, str) and v.strip().isdigit():
+            return int(v.strip())
+        return None
     if isinstance(r, dict):
         for k in ("ActionID", "TicketID", "TicketId", "ticketId", "id", "ID"):
-            if isinstance(r.get(k), int):
-                return r[k]
-    if isinstance(r, str) and r.strip().isdigit():
-        return int(r)
-    return None
+            if num(r.get(k)) is not None:
+                return num(r.get(k))
+        return None
+    return num(r)
