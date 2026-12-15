@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from alerts import Alerter  # noqa: E402
 from api import ApiError, AuthError, SiteManager  # noqa: E402
-from checks import Condition, deep_checks, fast_checks, host_name, local  # noqa: E402
+from checks import (Condition, console_firmware, deep_checks, fast_checks, host_name, local,  # noqa: E402
+                    refine_updates)
 from rules import Rules  # noqa: E402
 from store import Store  # noqa: E402
 from web import serve  # noqa: E402
@@ -48,6 +49,7 @@ class Monitor:
         self.hosts: list = []
         self.devices = 0
         self.summary: list = []
+        self.console_fw: dict = {}     # host id -> console_firmware() from the last deep check
         self.last_check: float | None = None
         self.started = time.time()
         self.db_path = data_dir / "monitor.db"
@@ -129,6 +131,7 @@ class Monitor:
             return
         self.api_fail = 0
         self.hosts, self.devices, self.summary, self.last_check = res.hosts, res.device_count, res.summary, now
+        refine_updates(self.summary, self.console_fw)
         self.store.add_poll(now, len(res.summary), sum(1 for c in res.summary if c["connected"]),
                             sum(c["devices"] for c in res.summary), sum(c["devices_online"] for c in res.summary))
         self.process(res.conditions, {"fast", "monitor"}, now)
@@ -142,12 +145,14 @@ class Monitor:
             return
         now = time.time()
         def remember(hid, devices):
+            self.console_fw[hid] = console_firmware(devices)
             sta, err = self.api.connector_get(hid, "network/api/s/default/stat/sta")
             actions.refresh_uplinks(self.store, hid, devices, (sta or {}).get("data") or [] if not err else [])
         conds, events, ok = deep_checks(self.api, self.rules, self.store, self.hosts,
                                         int(self.o.get("deep_poll_minutes") or 5) * 60, on_devices=remember)
         self.process(conds, ok, now)
         self.events(events, now)
+        refine_updates(self.summary, self.console_fw)
 
     def finish_baseline(self) -> None:
         if not self.baseline:

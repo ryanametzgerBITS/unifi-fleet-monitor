@@ -90,6 +90,20 @@ still up); the same action on the same target at most once every 30 minutes; sug
 problem clears or after 6 hours. Every action, who approved it and the result is listed under **Actions** on
 the status page and sent to you. With `dry_run: true` actions are logged instead of run.
 
+## Updates
+
+The **updates waiting** tile, the **⬆ updates** chip on each site card and the site and console panels list
+every waiting update: UniFi OS, apps (Network, Protect, Drive, ...) and device firmware, with the versions.
+
+**Install** appears only for Network-managed devices (switches, access points, building bridges, ...) on
+consoles you own. Clicking it asks you to confirm, then the console installs the firmware; the device restarts
+and is offline for a few minutes, and you get a message when it's back on the new version (or after 30 minutes
+if it isn't). Just before it runs, the console is asked again whether the update is still waiting and the device
+is online. A building bridge pair updates as one: only one half has the button.
+
+UniFi OS, app updates, and Talk / Access devices (phones, door hubs) are listed with "install from the
+console": the Site Manager API key can't reach those parts of the console.
+
 ## Atera
 
 Create an API key in Atera (Admin → API) and paste it into `atera_api_key`, and put your own email in

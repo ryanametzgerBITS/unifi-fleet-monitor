@@ -113,8 +113,9 @@ function render() {
     : `<div class="banner ok">✅ All sites OK</div>`;
   $("hero").innerHTML = [
     [`${data.sites.length}`, data.clients_set ? `sites (${data.sites.filter(g => g.client).length} clients)` : "sites"], [`${data.consoles_up} / ${data.consoles}`, "consoles connected"],
-    [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"]]
-    .map(([b, s], i) => `<button class="tile click${i === 3 && data.incidents.length ? " bad" : ""}" data-open="${["sites", "consoles", "devices", "incidents"][i]}"><b>${b}</b><span>${s} ›</span></button>`).join("");
+    [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"],
+    [`${data.updates || 0}`, "updates waiting"]]
+    .map(([b, s], i) => `<button class="tile click${i === 3 && data.incidents.length ? " bad" : ""}" data-open="${["sites", "consoles", "devices", "incidents", "updates"][i]}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
     <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div>
     <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>${(c.proposals || []).map(a => `
@@ -140,7 +141,8 @@ function render() {
                 : `<span class="chip">console only</span>`,
       wan ? `<button class="chip click ${wan.up ? "" : "bad"}" data-open="site-internet" data-i="${si}">${esc(/^WAN\d*$/.test(wan.isp) ? "Internet" : wan.isp)}${wan.up ? "" : " down"}${wan.backup ? " · backup " + esc(wan.backup) : ""} ›</button>` : "",
       up && up.uptime_pct != null ? `<button class="chip click ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}" data-open="site-uptime" data-i="${si}">${up.uptime_pct.toFixed(2)}% up (7 d) ›</button>` : "",
-      g.incidents7 ? `<button class="chip click bad" data-open="site-incidents" data-i="${si}">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""} ›</button>` : ""].join("");
+      g.incidents7 ? `<button class="chip click bad" data-open="site-incidents" data-i="${si}">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""} ›</button>` : "",
+      g.updates ? `<button class="chip click" data-open="site-updates" data-i="${si}">⬆ ${g.updates} update${g.updates > 1 ? "s" : ""} ›</button>` : ""].join("");
     const consoles = g.consoles.map((c, ci) => `<li>${c.connected ? "" : "🔴 "}<a href="#" class="lnk" data-open="console" data-i="${si}" data-c="${ci}">${esc(c.name)}</a> <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
@@ -186,6 +188,14 @@ function incList(items) {
 }
 function allDevices(sites) {
   return sites.flatMap(g => g.consoles.flatMap(c => (c.devices_list || []).map(d => ({...d, site: g.site}))));
+}
+function updList(cons) {
+  const rows = cons.flatMap(c => (c.updates || []).map(u => ({...u, c})));
+  if (!rows.length) return `<p class="muted">Everything is up to date.</p>`;
+  return `<ul class="dl">${rows.map(u => `<li>${dot(u.blocked ? "warn" : "known")}<div class="t"><b>${esc(u.name)}</b>
+    <small>${esc(u.model ? u.model + " · " : "")}${esc(u.from || "?")} → ${esc(u.to || "newer version")}${cons.length > 1 || u.c.site ? " · " + esc(u.c.name) : ""}</small>
+    ${u.install ? "" : `<small>${esc(u.how || "")}</small>`}</div>
+    ${u.install ? `<button class="mini" data-upgrade="${esc(u.c.id)}" data-mac="${esc(u.mac)}" data-dev="${esc(u.name)}" data-to="${esc(u.to || "the latest version")}" data-console="${esc(u.c.name)}">Install</button>` : ""}</li>`).join("")}</ul>`;
 }
 function consoleBlock(c) {
   const apps = Object.entries(c.apps || {});
@@ -240,19 +250,28 @@ function openPanel(kind, el) {
     body = `<ul class="dl"><li><div class="t"><b>${u.uptime_pct != null ? u.uptime_pct.toFixed(3) + "%" : "?"} up over the last 7 days</b>
       <small>Down ${dur(u.down_s || 0)} · measured over ${dur(u.covered_s || 0)} of monitoring${u.measured_from ? " since " + when(u.measured_from) : ""}</small>
       <small>Counts time the router was offline or the whole site was unreachable.</small></div></li></ul><h4>Outages</h4>${incList(inc)}`;
+  } else if (kind === "updates") {
+    const withU = data.sites.filter(s => s.updates);
+    title = `Updates waiting (${data.updates || 0})`;
+    body = (withU.length ? withU.map(s => `<h4>${esc(s.site)}</h4>${updList(s.consoles)}`).join("") : `<p class="muted">Everything is up to date.</p>`)
+      + `<p class="muted">Install runs only for switches, access points, bridges and other Network devices on consoles Butcher IT owns. UniFi OS, apps, phones and door hubs are installed from the console.</p>`;
+  } else if (g && kind === "site-updates") {
+    title = `${g.site}: updates waiting`;
+    body = updList(g.consoles);
   } else if (g && kind === "site-incidents") {
     title = `${g.site}: incidents, last 7 days`;
     body = incList(data.incidents.filter(i => i.site === g.site));
   } else if (g && kind === "console") {
     const c = g.consoles[+el.dataset.c];
     title = c.name;
-    body = consoleBlock(c) + `<h4>Devices on this console</h4>${devList((c.devices_list || []).map(d => ({...d, site: ""})))}`;
+    body = consoleBlock(c) + `<h4>Updates waiting</h4>${updList([c])}<h4>Devices on this console</h4>${devList((c.devices_list || []).map(d => ({...d, site: ""})))}`;
   } else if (g && kind === "site") {
     const u = g.uptime7 || {};
     title = g.site;
     body = `<h4>Problems</h4>${g.problems.length ? `<ul class="dl">${g.problems.map(p => `<li>${dot(p.acked_at ? "known" : p.severity === "critical" ? "down" : "warn")}<div class="t">${esc(p.title)}<small>Since ${when(p.first_seen)}${p.acked_at ? " · acknowledged" : ""}</small></div></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}
       <h4>Consoles</h4>${g.consoles.map(consoleBlock).join("")}
       <h4>Devices (${g.devices_online}/${g.devices} online)</h4>${devList(allDevices([g]).map(d => ({...d, site: ""})))}
+      <h4>Updates waiting</h4>${updList(g.consoles)}
       <h4>Uptime</h4><p>${u.uptime_pct != null ? u.uptime_pct.toFixed(3) + "% over the last 7 days (down " + dur(u.down_s || 0) + ")" : "Not measured yet."}</p>
       <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}`;
   } else return;
@@ -279,12 +298,14 @@ async function load() {
 }
 $("q").addEventListener("input", render);
 document.addEventListener("click", async ev => {
-  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera]");
+  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera],[data-upgrade]");
   if (x) {
     let url, body, ask;
     if (x.hasAttribute("data-approve")) { url = "api/action/approve"; body = {id: +x.dataset.approve};
       ask = `Run this now?\n\n${x.dataset.title}`; }
     else if (x.hasAttribute("data-dismiss")) { url = "api/action/dismiss"; body = {id: +x.dataset.dismiss}; }
+    else if (x.hasAttribute("data-upgrade")) { url = "api/action/upgrade"; body = {host_id: x.dataset.upgrade, mac: x.dataset.mac};
+      ask = `Install firmware ${x.dataset.to} on ${x.dataset.dev} (${x.dataset.console})?\n\nThe device restarts and is offline for a few minutes. You'll get a message when it's done.`; }
     else if (x.hasAttribute("data-atera")) { url = "api/action/atera_test"; body = {host_id: x.dataset.atera, console: x.dataset.console};
       ask = `Create one test ticket in Atera for this site's customer? It's commented on and closed right away.`; }
     else { url = "api/action/speedtest"; body = {host_id: x.dataset.speed, console: x.dataset.console};

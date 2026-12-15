@@ -5,6 +5,7 @@ Allow-list:
   poe_cycle   power-cycle the PoE switch port feeding an offline device (refused if the port feeds a switch)
   restart     restart a UniFi device (only useful if it still answers) or a router with memory trouble
   speedtest   run a speed test on a site's router and report the result
+  upgrade     install a waiting firmware update on one Network-managed device (switch, AP, bridge...)
   isp_ticket  email Ryan a ready-to-send provider ticket with exact times and numbers (no change in UniFi)
   atera_ticket  open an Atera ticket for a critical problem at a client site (closed automatically when it clears)
   atera_test    one test ticket (create, comment, close) to verify the Atera connection
@@ -24,6 +25,7 @@ from checks import local
 log = logging.getLogger("actions")
 DEVMGR = "network/api/s/default/cmd/devmgr"
 RATE_LIMIT_S = 30 * 60
+UPGRADE_TIMEOUT_S = 30 * 60
 PROPOSAL_TTL_S = 6 * 3600
 
 
@@ -141,6 +143,15 @@ def propose(store, cond, hosts_by_name: dict, opts: dict | None = None) -> list[
     return out
 
 
+def propose_upgrade(store, hid: str, console: str, upd: dict) -> dict:
+    to = upd.get("to") or "the latest version"
+    return _add(store, None, "upgrade", hid, f"Update {upd['name']} to {to}",
+                f"Installs firmware {to} on {upd['name']} ({upd.get('model') or 'device'}), now on {upd.get('from')}. "
+                "The device restarts and is offline for a few minutes.",
+                {"console": console, "mac": norm(upd["mac"]), "device": upd["name"], "from": upd.get("from"),
+                 "to": upd.get("to")})
+
+
 def propose_speedtest(store, hid: str, console: str) -> dict:
     """On demand from the status page (still needs approval like any other action)."""
     return _add(store, None, "speedtest", hid, "Run a speed test", "Runs a speed test on the router.",
@@ -248,6 +259,21 @@ def _start(m, r, now: float) -> None:
             return _finish(m, r, False, "Refused: couldn't find the device.")
         res, err = m.api.connector_post(hid, DEVMGR, {"cmd": "restart", "mac": mac, "reboot_type": "soft"})
         return _done_or_fail(m, r, res, err, f"Restart sent to {t.get('device')}.")
+    if r["kind"] == "upgrade":
+        devs, err = m.api.connector_get(hid, "network/api/s/default/stat/device")
+        dev = next((d for d in (devs or {}).get("data") or [] if norm(d.get("mac")) == t["mac"]), None)
+        if err or not dev:
+            return _finish(m, r, False, f"Refused: couldn't find {t.get('device')} on the console ({err or 'not listed'}).")
+        if dev.get("state") != 1:
+            return _finish(m, r, False, f"Refused: {t.get('device')} isn't online.")
+        if not dev.get("upgradable"):
+            return _finish(m, r, True, f"Not needed: the console shows no update waiting for {t.get('device')} "
+                                       f"(it's on {dev.get('version')}).")
+        res, err = m.api.connector_post(hid, DEVMGR, {"cmd": "upgrade", "mac": colon(t["mac"])})
+        if err or not _rc_ok(res):
+            return _finish(m, r, False, f"The console didn't start the update ({err or _rc_msg(res)}).")
+        return _finish(m, r, True, json.dumps({"started": now, "was": dev.get("version"),
+                                               "to": dev.get("upgrade_to_firmware")}), running=True)
     if r["kind"] == "speedtest":
         res, err = m.api.connector_post(hid, DEVMGR, {"cmd": "speedtest"})
         if err or not _rc_ok(res):
@@ -260,7 +286,20 @@ def _start(m, r, now: float) -> None:
     return _finish(m, r, False, f"Unknown action {r['kind']}.")
 
 
+def _poll_upgrade(m, r, now: float) -> None:
+    t, st = json.loads(r["target"] or "{}"), json.loads(r["result"] or "{}")
+    devs, err = m.api.connector_get(r["host_id"], "network/api/s/default/stat/device")
+    dev = next((d for d in (devs or {}).get("data") or [] if norm(d.get("mac")) == t.get("mac")), None)
+    if dev and dev.get("state") == 1 and dev.get("version") and dev.get("version") != st.get("was"):
+        return _finish(m, r, True, f"{t.get('device')} updated: {st.get('was')} -> {dev.get('version')}, and it's back online.")
+    if now - (st.get("started") or now) > UPGRADE_TIMEOUT_S:
+        return _finish(m, r, False, f"{t.get('device')} didn't finish updating within 30 minutes "
+                                    f"(still {dev.get('version') if dev else 'not reporting'}). Check it on the console.")
+
+
 def _poll(m, r, now: float) -> None:
+    if r["kind"] == "upgrade":
+        return _poll_upgrade(m, r, now)
     if r["kind"] != "speedtest":
         return
     started = json.loads(r["result"] or "{}").get("started") or now

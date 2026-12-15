@@ -131,6 +131,7 @@ class Status:
             g["devices_online"] = sum(c["devices_online"] for c in g["consoles"])
             g["uptime7"] = up.get(g["site"])
             g["incidents7"] = sum(1 for i in inc if site_of.get(i["console"]) == g["site"])
+            g["updates"] = sum(len(c.get("updates") or []) for c in g["consoles"])
         for i in inc:
             i["site"] = site_of.get(i["console"], i["console"])
         for c in conds:
@@ -141,6 +142,7 @@ class Status:
                 "consoles": len(self.m.summary), "consoles_up": sum(1 for c in self.m.summary if c["connected"]),
                 "devices": sum(c["devices"] for c in self.m.summary),
                 "devices_online": sum(c["devices_online"] for c in self.m.summary),
+                "updates": sum(len(c.get("updates") or []) for c in self.m.summary),
                 "problems": [c for c in conds if not c.get("acked_at")],
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
@@ -237,6 +239,20 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                 st.db.close()
                 ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
                 return self._send(200, json.dumps({"ok": ok, "why": why}).encode(), "application/json")
+            if path.endswith("/api/action/upgrade"):
+                import actions
+                hid, mac = body.get("host_id"), actions.norm(body.get("mac"))
+                con = next((c for c in monitor.summary if c.get("id") == hid), None)
+                upd = next((u for u in (con or {}).get("updates") or [] if u.get("install") and actions.norm(u.get("mac")) == mac), None)
+                if not con or not con.get("owner") or not upd:
+                    return self._send(403, json.dumps({"ok": False, "why": "no installable update for that device"}).encode(),
+                                      "application/json")
+                from store import Store
+                st = Store(monitor.db_path)
+                a = actions.propose_upgrade(st, hid, con["name"], upd)
+                st.db.close()
+                ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
+                return self._send(200 if ok else 409, json.dumps({"ok": ok, "why": why}).encode(), "application/json")
             if path.endswith("/api/action/atera_test"):
                 import actions
                 from store import Store

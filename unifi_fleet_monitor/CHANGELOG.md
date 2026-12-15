@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (2026-12-15)
+- Updates: waiting UniFi OS, app and device firmware updates per site (tile, card chip, site and console
+  panels), with versions. For building bridge pairs the console's own view is used (real target version,
+  one entry per pair can install).
+- Install a waiting firmware update on a Network-managed device after you confirm it (owned consoles only;
+  re-checked just before it runs; you're told when the device is back on the new version). UniFi OS, apps and
+  Talk / Access devices are listed as "install from the console" (the API key can't reach them).
+
 ## 0.9.11 (2026-12-14)
 - Suppressed devices that are offline are left out of device counts, offline lists and the device inventory
   (e.g. removed gear that Site Manager still lists). They show up again if they come back online.

@@ -268,6 +268,83 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
     return res
 
 
+APP_NAMES = {"network": "Network", "protect": "Protect", "access": "Access", "talk": "Talk", "drive": "Drive",
+             "connect": "Connect", "innerspace": "InnerSpace"}
+
+
+def _ver(v) -> str:
+    """'v3.28.5+798' -> '3.28.5'; '3.3.0.359' stays."""
+    v = str(v or "").strip().lstrip("vV")
+    return v.split("+", 1)[0]
+
+
+def _updates(h: dict, dl: list) -> list:
+    """Waiting updates on one console: UniFi OS, apps and device firmware. `install` marks the ones the monitor
+    can install (Network-managed devices on owned, connected consoles); the rest are installed from the console."""
+    rs = h.get("reportedState") or {}
+    owned, connected = bool(h.get("owner")), rs.get("state") == "connected"
+    out = []
+    latest = (rs.get("firmwareUpdate") or {}).get("latestAvailableVersion")
+    if latest and _ver(latest) != _ver(rs.get("version")):
+        out.append({"kind": "os", "name": "UniFi OS", "from": _ver(rs.get("version")), "to": _ver(latest),
+                    "install": False, "how": "Install from the console's UniFi OS settings (or auto-update)."})
+    for c in rs.get("controllers") or []:
+        if c.get("installState") == "installed" and c.get("updateAvailable"):
+            nm = APP_NAMES.get(c.get("name"), str(c.get("name")).title())
+            why = c.get("updateBlockedReason")
+            out.append({"kind": "app", "name": f"{nm} app", "from": _ver(c.get("version")), "to": _ver(c.get("updateAvailable")),
+                        "install": False, "blocked": why,
+                        "how": (f"Blocked ({str(why).replace('_', ' ')}): an old device must be removed first." if why
+                                else "Install from the console's UniFi OS settings (or auto-update).")})
+    for d in dl:
+        if d.get("isConsole") or (d.get("firmwareStatus") or "upToDate") == "upToDate":
+            continue
+        line = d.get("productLine") or ""
+        can = owned and connected and line == "network" and d.get("status") == "online"
+        how = ("" if can else "Not an owned console: install from the console." if not owned
+               else "Device is offline." if d.get("status") != "online"
+               else f"{line.title() or 'This'} devices are updated from the console (the API key can't reach {line.title() or 'it'}).")
+        out.append({"kind": "device", "name": d.get("name") or d.get("model") or "device", "model": d.get("model"),
+                    "line": line, "mac": (d.get("mac") or "").lower(), "from": _ver(d.get("version")),
+                    "to": _ver(d.get("updateAvailable")) or None, "install": can, "how": how})
+    return out
+
+
+def console_firmware(devices: list) -> dict:
+    """From an owned console's own device list: which devices it offers an update for, and to which version.
+    A building bridge pair is one device on the console; its far-end half is listed as the pair's peer."""
+    out = {}
+    for d in devices:
+        mac = (d.get("mac") or "").replace(":", "").lower()
+        out[mac] = {"upgradable": bool(d.get("upgradable")), "to": d.get("upgrade_to_firmware"), "name": d.get("name"),
+                    "version": d.get("version")}
+        peer = (d.get("peer_ubb") or {}).get("mac")
+        if peer:
+            out.setdefault(peer.replace(":", "").lower(), {"peer_of": d.get("name") or d.get("model"),
+                                                           "to": d.get("upgrade_to_firmware") if d.get("upgradable") else None})
+    return out
+
+
+def refine_updates(summary: list, fw_by_host: dict) -> None:
+    """Use what each owned console itself says: the real target version, and Install only where it offers one."""
+    for c in summary:
+        fw = fw_by_host.get(c.get("id"))
+        if not fw:
+            continue
+        for u in c.get("updates") or []:
+            if u.get("kind") != "device" or not u.get("install"):
+                continue
+            info = fw.get(u.get("mac"))
+            if info and info.get("peer_of"):
+                u.update(install=False, how=f"Updated together with its paired bridge {info['peer_of']}.")
+                u["to"] = _ver(info.get("to")) or u.get("to")
+            elif info and info.get("upgradable"):
+                u["to"] = _ver(info.get("to")) or u.get("to")
+                u["from"] = _ver(info.get("version")) or u.get("from")
+            elif info is not None:
+                u.update(install=False, how="The console doesn't offer an update for it right now.")
+
+
 def _summary(hosts, sites, groups, names, rules) -> list:
     """Per-console snapshot for the status page (no addresses or other site details beyond names)."""
     devs = {g.get("hostId"): g.get("devices") or [] for g in groups}
@@ -307,7 +384,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                     "since": h.get("lastConnectionStateChange"), "group": h.get("ipAddress") or hid,
                     "devices": sum(1 for d in dl if not d.get("isConsole")),
                     "devices_online": sum(1 for d in dl if not d.get("isConsole") and d.get("status") == "online"),
-                    "offline": offline, "apps": apps, "wan": wan_by_host.get(hid),
+                    "offline": offline, "apps": apps, "wan": wan_by_host.get(hid), "updates": _updates(h, dl),
                     "devices_list": sorted([{"name": d.get("name") or d.get("model") or "device", "model": d.get("model"),
                                              "online": d.get("status") == "online", "line": d.get("productLine"),
                                              "version": d.get("version"),
