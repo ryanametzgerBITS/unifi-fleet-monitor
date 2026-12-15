@@ -6,7 +6,7 @@
 <title>UniFi Fleet</title>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#1c1f23;--muted:#667085;--line:#e4e7ec;--ok:#12b76a;--warn:#f79009;--down:#f04438;
-  --known:#98a2b3;--chip:#f2f4f7;--accent:#2e90fa}
+  --known:#98a2b3;--chip:#f2f4f7;--accent:#2e90fa;--upd:#eaaa08}
 @media (prefers-color-scheme:dark){:root{--bg:#111315;--card:#1b1e21;--fg:#e8eaed;--muted:#98a2b3;--line:#2c3035;
   --chip:#24282c;--known:#667085}}
 *{box-sizing:border-box}html,body{overflow-x:hidden}body{margin:0;background:var(--bg);color:var(--fg);
@@ -37,6 +37,7 @@ h1{font-size:22px;margin:0}h2{font-size:15px;margin:22px 0 8px;color:var(--muted
 .chip{background:var(--chip);border-radius:999px;padding:2px 9px;font-size:12px;white-space:nowrap}
 .chip.bad{background:color-mix(in srgb,var(--down) 18%,var(--card))}
 .chip.warn{background:color-mix(in srgb,var(--warn) 18%,var(--card))}
+.chip.upd{background:var(--upd);color:#1c1f23;font-weight:600}
 .site ul{margin:6px 0 0;padding-left:18px;font-size:13px}.site li{margin:2px 0}
 .muted{color:var(--muted)}
 input{width:100%;max-width:320px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
@@ -51,6 +52,7 @@ footer{color:var(--muted);font-size:12px;margin:24px 0 8px}
 .click{cursor:pointer;font:inherit;color:inherit;text-align:left}
 h3.grp{font-size:14px;margin:14px 0 8px;color:var(--fg)}h3.grp:first-child{margin-top:0}
 .tile.bad{border-color:var(--down);background:color-mix(in srgb,var(--down) 10%,var(--card))}.tile.bad b{color:var(--down)}
+.tile.upd{border-color:var(--upd);background:color-mix(in srgb,var(--upd) 14%,var(--card))}.tile.upd b{color:var(--upd)}
 tr.incrow td:first-child{border-left:3px solid var(--down)}button.tile{display:block}
 .tile.click:hover,.chip.click:hover,.banner.click:hover{outline:2px solid var(--accent);outline-offset:-2px}
 button.chip{border:0}a.lnk{color:inherit;text-decoration:none;border-bottom:1px dotted var(--muted)}a.lnk:hover{color:var(--accent)}
@@ -115,7 +117,7 @@ function render() {
     [`${data.sites.length}`, data.clients_set ? `sites (${data.sites.filter(g => g.client).length} clients)` : "sites"], [`${data.consoles_up} / ${data.consoles}`, "consoles connected"],
     [`${data.devices_online} / ${data.devices}`, "devices online"], [`${data.incidents.length}`, "incidents, last 7 days"],
     [`${data.updates || 0}`, "updates waiting"]]
-    .map(([b, s], i) => `<button class="tile click${i === 3 && data.incidents.length ? " bad" : ""}" data-open="${["sites", "consoles", "devices", "incidents", "updates"][i]}"><b>${b}</b><span>${s} ›</span></button>`).join("");
+    .map(([b, s], i) => `<button class="tile click${i === 3 && data.incidents.length ? " bad" : i === 4 && data.updates ? " upd" : ""}" data-open="${["sites", "consoles", "devices", "incidents", "updates"][i]}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const prow = c => `<div class="row"><span class="dot ${c.severity === "critical" ? "down" : "warn"}"></span>
     <div class="t"><b>${esc(c.title)}</b><small>${esc(c.detail)}</small><small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)}</small></div>
     <button class="btn" data-ack="${esc(c.key)}">Acknowledge</button></div>${(c.proposals || []).map(a => `
@@ -142,7 +144,7 @@ function render() {
       wan ? `<button class="chip click ${wan.up ? "" : "bad"}" data-open="site-internet" data-i="${si}">${esc(/^WAN\d*$/.test(wan.isp) ? "Internet" : wan.isp)}${wan.up ? "" : " down"}${wan.backup ? " · backup " + esc(wan.backup) : ""} ›</button>` : "",
       up && up.uptime_pct != null ? `<button class="chip click ${up.uptime_pct < 99 ? "bad" : up.uptime_pct < 99.9 ? "warn" : ""}" data-open="site-uptime" data-i="${si}">${up.uptime_pct.toFixed(2)}% up (7 d) ›</button>` : "",
       g.incidents7 ? `<button class="chip click bad" data-open="site-incidents" data-i="${si}">${g.incidents7} incident${g.incidents7 > 1 ? "s" : ""} ›</button>` : "",
-      g.updates ? `<button class="chip click" data-open="site-updates" data-i="${si}">⬆ ${g.updates} update${g.updates > 1 ? "s" : ""} ›</button>` : ""].join("");
+      g.updates ? `<button class="chip click upd" data-open="site-updates" data-i="${si}">⬆ ${g.updates} update${g.updates > 1 ? "s" : ""} ›</button>` : ""].join("");
     const consoles = g.consoles.map((c, ci) => `<li>${c.connected ? "" : "🔴 "}<a href="#" class="lnk" data-open="console" data-i="${si}" data-c="${ci}">${esc(c.name)}</a> <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");

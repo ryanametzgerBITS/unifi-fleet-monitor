@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.1 (2026-12-15)
+- The "updates waiting" tile and the ⬆ updates chip on site cards are now yellow.
+
 ## 0.10.0 (2026-12-15)
 - Updates: waiting UniFi OS, app and device firmware updates per site (tile, card chip, site and console
   panels), with versions. For building bridge pairs the console's own view is used (real target version,
