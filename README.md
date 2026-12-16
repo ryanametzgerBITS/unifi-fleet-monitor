@@ -4,6 +4,9 @@ Home Assistant add-on repository.
 
 - **UniFi Fleet Monitor** (`unifi_fleet_monitor/`): always-on, read-only monitor for Butcher IT's UniFi
   client sites with push, Teams, email and text alerts. See `unifi_fleet_monitor/DOCS.md`.
+- **UniFi Fleet Monitor (Dev)** (`unifi_fleet_monitor_dev/`): a test copy for new features. Always a dry run,
+  no alerts, its own status page ("UniFi Fleet Status Dev"). `tools/promote_dev.py` copies an approved build
+  into the real add-on. See `unifi_fleet_monitor_dev/DOCS.md`.
 
 ## Install in Home Assistant
 
