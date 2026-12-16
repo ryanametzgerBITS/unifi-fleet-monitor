@@ -134,7 +134,7 @@ class Monitor:
         refine_updates(self.summary, self.console_fw)
         self.store.add_poll(now, len(res.summary), sum(1 for c in res.summary if c["connected"]),
                             sum(c["devices"] for c in res.summary), sum(c["devices_online"] for c in res.summary))
-        self.process(res.conditions, {"fast", "monitor"}, now)
+        self.process(actions.hold_for_updates(self.store, res.conditions, now), {"fast", "monitor"}, now)
         self.alerter.heartbeat(True)
         self.update_sensor(now)
         log.info("Checked %d consoles, %d devices: %d problems open", len(self.hosts), self.devices,

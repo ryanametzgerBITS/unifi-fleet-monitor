@@ -104,6 +104,11 @@ is online. A building bridge pair updates as one: only one half has the button.
 UniFi OS, app updates, and Talk / Access devices (phones, door hubs) are listed with "install from the
 console": the Site Manager API key can't reach those parts of the console.
 
+While an update you approved is running, and for 10 minutes after it finishes, new "device offline" alerts on that
+console are held back: the device restarts, and a bridge's partner or anything connected behind it drops too.
+Problems that were already open before the update stay as they are, and a device that's still offline after the
+10 minutes alerts as usual. Updates installed from the console itself aren't known to the monitor, so they still alert.
+
 ## Atera
 
 Create an API key in Atera (Admin → API) and paste it into `atera_api_key`, and put your own email in

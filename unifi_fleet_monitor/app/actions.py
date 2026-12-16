@@ -26,6 +26,7 @@ log = logging.getLogger("actions")
 DEVMGR = "network/api/s/default/cmd/devmgr"
 RATE_LIMIT_S = 30 * 60
 UPGRADE_TIMEOUT_S = 30 * 60
+UPDATE_QUIET_S = 10 * 60   # keep offline alerts quiet this long after an approved update finishes
 PROPOSAL_TTL_S = 6 * 3600
 
 
@@ -84,6 +85,37 @@ def _shares_port(store, up) -> list[str]:
     rows = store.db.execute("SELECT name FROM uplinks WHERE switch_mac=? AND port=? AND mac<>?",
                             (up["switch_mac"], up["port"], up["mac"])).fetchall()
     return [r["name"] for r in rows]
+
+
+# ------------------------------------------------------------------ quiet while updating
+
+def updating_hosts(store, now: float) -> dict[str, str]:
+    """host_id -> device name for consoles with an approved firmware update waiting, running, or finished in the
+    last 10 minutes. While it's there, new "device offline" alerts on that console are held back: the updated
+    device restarts, and a bridge's partner or anything behind it drops for a few minutes too."""
+    out: dict[str, str] = {}
+    for r in store.db.execute(
+            "SELECT host_id, target FROM actions WHERE kind='upgrade' AND (status IN ('approved','running') "
+            "OR (status='done' AND finished > ?))", (now - UPDATE_QUIET_S,)).fetchall():
+        out[r["host_id"]] = (json.loads(r["target"] or "{}").get("device")) or "a device"
+    return out
+
+
+def hold_for_updates(store, conds: list, now: float) -> list:
+    """Drop new device_offline conditions on consoles in updating_hosts(). Problems already open stay as they
+    are (so nothing is falsely reported resolved); a device still offline after the quiet window alerts as usual."""
+    quiet = updating_hosts(store, now)
+    if not quiet:
+        return conds
+    known = {row["key"] for row in store.conditions()}
+    keep = []
+    for c in conds:
+        hid = next((h for h in quiet if c.key.startswith(f"device_offline:{h}:")), None)
+        if c.check == "device_offline" and hid and c.key not in known:
+            log.info("Held back during the %s update: %s", quiet[hid], c.title)
+            continue
+        keep.append(c)
+    return keep
 
 
 # ------------------------------------------------------------------ proposals

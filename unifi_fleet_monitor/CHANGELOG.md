@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.3 (2026-12-16)
+- No "device offline" alerts or incidents on a console while a firmware update you approved runs there, or for
+  10 minutes after it finishes (the bridge partner and devices behind it drop too). Open problems are unaffected.
+
 ## 0.10.2 (2026-12-16)
 - The "Atera test ticket" button moved from the site cards to the bottom of each site's panel.
 
