@@ -121,7 +121,7 @@ both before a ticket can be closed there. Atera wants each option's ID, so enter
 
 At start-up the log shows "Atera connected: N customers", whether your contact was found, and which client site
 matched which Atera customer and whether its tickets are filed under it or under your own customer. For any site shown as NO MATCH, add `Console name | Atera customer name` to
-`atera_customers`. Use the **Atera test ticket** button on a client site card once to check that creating,
+`atera_customers`. Use the **Atera test ticket** button at the bottom of a client site's panel (click the site name) once to check that creating,
 commenting and closing all work.
 
 ## Status page

@@ -149,9 +149,8 @@ function render() {
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
       ${Object.entries(c.apps || {}).filter(([, s]) => s !== "ok").map(([a, s]) => ` <span class="chip warn">${esc(a)}: ${esc(s)}</span>`).join("")}</li>`).join("");
     const offl = off.length ? `<ul>${off.map(d => `<li class="${d.expected ? "muted" : ""}">${d.expected ? "" : "⚠️ "}${esc(d.name)} offline${d.expected ? " (expected)" : ""}</li>`).join("")}</ul>` : "";
-    const at = data.atera && g.client ? `<button class="mini" data-atera="${esc(g.consoles[0].id)}" data-console="${esc(g.consoles[0].name)}">Atera test ticket</button>` : "";
     return `<div class="site ${g.state}" id="site-${si}"><h3><a href="#" class="lnk" data-open="site" data-i="${si}">${esc(g.site)}</a><em>${{down: "Down", warn: "Problem", known: "Acknowledged", ok: "OK"}[g.state]}</em></h3>
-      <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}${at ? `<div style="margin-top:6px">${at}</div>` : ""}</div>`;
+      <div class="kv">${chips}</div><ul>${consoles}</ul>${offl}</div>`;
   };
   const grid = list => `<div class="grid">${list.map(card).join("")}</div>`;
   if (!sites.length) $("sites").innerHTML = `<div class="muted">No sites match.</div>`;
@@ -275,7 +274,9 @@ function openPanel(kind, el) {
       <h4>Devices (${g.devices_online}/${g.devices} online)</h4>${devList(allDevices([g]).map(d => ({...d, site: ""})))}
       <h4>Updates waiting</h4>${updList(g.consoles)}
       <h4>Uptime</h4><p>${u.uptime_pct != null ? u.uptime_pct.toFixed(3) + "% over the last 7 days (down " + dur(u.down_s || 0) + ")" : "Not measured yet."}</p>
-      <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}`;
+      <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${data.atera && g.client ? `
+      <h4>Atera</h4><p class="muted">Checks the Atera connection for this site's customer: one ticket, commented on and closed right away.</p>
+      <button class="mini" data-atera="${esc(g.consoles[0].id)}" data-console="${esc(g.consoles[0].name)}">Atera test ticket</button>` : ""}`;
   } else return;
   $("dtitle").textContent = title; $("dbody").innerHTML = body;
   $("drawer").hidden = $("scrim").hidden = false; $("dclose").focus();

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.2 (2026-12-16)
+- The "Atera test ticket" button moved from the site cards to the bottom of each site's panel.
+
 ## 0.10.1 (2026-12-15)
 - The "updates waiting" tile and the ⬆ updates chip on site cards are now yellow.
 
