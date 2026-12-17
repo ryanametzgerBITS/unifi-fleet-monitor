@@ -179,7 +179,7 @@ class Alerter:
         if not self.ha_token:
             return
         try:
-            _post("http://supervisor/core/api/states/sensor.unifi_fleet_monitor",
+            _post(f"http://supervisor/core/api/states/{self.o.get('_sensor') or 'sensor.unifi_fleet_monitor'}",
                   json.dumps({"state": state, "attributes": attributes}).encode(),
                   {"Authorization": f"Bearer {self.ha_token}", "Content-Type": "application/json"})
         except Exception as e:  # noqa: BLE001

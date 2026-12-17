@@ -7,6 +7,7 @@ kept in the incident history. Read-only towards UniFi.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import logging
 import os
@@ -50,6 +51,8 @@ class Monitor:
         self.devices = 0
         self.summary: list = []
         self.console_fw: dict = {}     # host id -> console_firmware() from the last deep check
+        self.health: dict = {}         # host id -> {"ups": [...], "drives": [...]} from the last deep check
+        self.sites_raw: list = []      # /v1/sites from the last fast check
         self.last_check: float | None = None
         self.started = time.time()
         self.db_path = data_dir / "monitor.db"
@@ -57,7 +60,16 @@ class Monitor:
         self.baseline = not self.store.get_meta("initialized", False)
 
     # ----------------------------------------------------------------- engine
+    def maint_consoles(self, now: float) -> set[str]:
+        """Console names at sites that are in maintenance mode right now."""
+        active = actions.maintenance(self.store, now)
+        if not active:
+            return set()
+        from web import Status
+        return {c["name"] for g in Status(self).groups() if g["site"] in active for c in g["consoles"]}
+
     def process(self, conds: list[Condition], families_ok: set[str], now: float) -> None:
+        conds = actions.hold(self.store, conds, now, self.maint_consoles(now))
         seen = set()
         for c in conds:
             seen.add(c.key)
@@ -98,8 +110,13 @@ class Monitor:
         self.store.commit()
 
     def events(self, events, now: float) -> None:
+        quiet = self.maint_consoles(now) if events else set()
         for e in events:
             if self.baseline:
+                continue
+            if e.console in quiet:   # maintenance mode: keep it in the history, but don't alert
+                log.info("Not alerted (maintenance mode): %s", e.title)
+                self.store.add_incident(e.key, e.check, e.console, None, e.severity, e.title, e.detail, e.time, e.time, 0)
                 continue
             self.alerter.send(e.severity, e.title, e.detail)
             self.store.add_incident(e.key, e.check, e.console, None, e.severity, e.title, e.detail, e.time, e.time, 1)
@@ -134,7 +151,8 @@ class Monitor:
         refine_updates(self.summary, self.console_fw)
         self.store.add_poll(now, len(res.summary), sum(1 for c in res.summary if c["connected"]),
                             sum(c["devices"] for c in res.summary), sum(c["devices_online"] for c in res.summary))
-        self.process(actions.hold_for_updates(self.store, res.conditions, now), {"fast", "monitor"}, now)
+        self.sites_raw = res.sites
+        self.process(res.conditions, {"fast", "monitor"}, now)
         self.alerter.heartbeat(True)
         self.update_sensor(now)
         log.info("Checked %d consoles, %d devices: %d problems open", len(self.hosts), self.devices,
@@ -149,10 +167,41 @@ class Monitor:
             sta, err = self.api.connector_get(hid, "network/api/s/default/stat/sta")
             actions.refresh_uplinks(self.store, hid, devices, (sta or {}).get("data") or [] if not err else [])
         conds, events, ok = deep_checks(self.api, self.rules, self.store, self.hosts,
-                                        int(self.o.get("deep_poll_minutes") or 5) * 60, on_devices=remember)
+                                        int(self.o.get("deep_poll_minutes") or 5) * 60, on_devices=remember,
+                                        health=self.health)
         self.process(conds, ok, now)
         self.events(events, now)
         refine_updates(self.summary, self.console_fw)
+
+    def isp_hourly(self) -> None:
+        """Hourly internet figures (response time, packet loss, downtime) for each site's main line, kept 100 days
+        for the status page's internet view. Site Manager reports every WAN as wan, wan2, ...; the main line is
+        the one the console summary picked (failover priority 1 or the site's primary_wan setting)."""
+        first = not self.store.get_meta("isp_hourly_loaded", False)
+        try:
+            rows = self.api.get_all("/ea/isp-metrics/1h", {"duration": "30d" if first else "24h"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Hourly internet figures unavailable: %s", e)
+            return
+        line = {c["id"]: ((c.get("wan") or {}).get("line") or "WAN").lower() for c in self.summary}
+        n = 0
+        for m in rows:
+            hid = m.get("hostId")
+            key = line.get(hid, "wan")
+            for p in m.get("periods") or []:
+                w = (p.get("data") or {}).get(key) or ((p.get("data") or {}).get("wan") if key in ("wan", "wan1") else None)
+                if not w:
+                    continue
+                try:
+                    ts = calendar.timegm(time.strptime(p["metricTime"], "%Y-%m-%dT%H:%M:%SZ"))
+                except (KeyError, ValueError):
+                    continue
+                self.store.save_isp_hour(hid, ts, w.get("avgLatency"), w.get("maxLatency"), w.get("packetLoss"),
+                                         w.get("downtime"))
+                n += 1
+        self.store.set_meta("isp_hourly_loaded", True)
+        self.store.commit()
+        log.info("Hourly internet figures: %d hours saved for %d sites", n, len(rows))
 
     def finish_baseline(self) -> None:
         if not self.baseline:
@@ -186,7 +235,7 @@ class Monitor:
     def update_sensor(self, now: float) -> None:
         rows = [r for r in self.store.conditions() if r["alerted"]]
         self.alerter.ha_sensor(sum(1 for r in rows if not r["acked_at"]), {
-            "friendly_name": "UniFi Fleet Monitor", "icon": "mdi:lan-check",
+            "friendly_name": "UniFi Fleet Monitor (Dev)" if self.o.get("_dev") else "UniFi Fleet Monitor", "icon": "mdi:lan-check",
             "consoles": len(self.hosts), "devices": self.devices, "last_check": local(now),
             "problems": [{"site": r["console"], "problem": r["title"], "severity": r["severity"],
                           "since": local(r["first_seen"]), "acknowledged": bool(r["acked_at"]),
@@ -211,6 +260,7 @@ class Monitor:
         fast_s = int(self.o.get("poll_minutes") or 2) * 60
         deep_s = int(self.o.get("deep_poll_minutes") or 5) * 60
         next_fast = next_deep = 0.0
+        next_isp = time.time() + 30
         cycles = 0
         if not self.baseline:
             self.promote_legacy()
@@ -239,6 +289,12 @@ class Monitor:
                 except Exception:  # noqa: BLE001
                     log.exception("deep checks failed")
                 next_deep = now + deep_s
+            if now >= next_isp and self.summary:
+                try:
+                    self.isp_hourly()
+                except Exception:  # noqa: BLE001
+                    log.exception("hourly internet figures failed")
+                next_isp = now + 3600
             # baseline: after enough polls to confirm existing problems, report them once
             if self.baseline and cycles >= max(self.rules.confirm(c) for c in
                                                ("console_offline", "device_offline", "app_down")):
@@ -285,11 +341,27 @@ def describe_secrets(opts: dict) -> None:
         log.info("Setting %s: %s", k, ", ".join(notes))
 
 
+DEV = bool(os.environ.get("UFM_DEV"))
+
+
+def apply_dev(opts: dict) -> None:
+    """The Dev add-on is a safe test copy: always a dry run, no alerts on any channel, no phone approval
+    listener (its action numbers would clash with the real monitor's), no Atera, no Healthchecks check-in,
+    and its own Home Assistant sensor."""
+    opts.update({"dry_run": True, "critical_channels": [], "warning_channels": [], "ha_notify_services": [],
+                 "healthchecks_url": "", "teams_webhook_url": "", "smtp_host": "", "email_to": [], "sms_to": [],
+                 "notify_on_start": False, "atera_api_key": "", "_dev": True,
+                 "_sensor": "sensor.unifi_fleet_monitor_dev"})
+    log.warning("DEV COPY: dry run, no alerts, no Atera, no phone approvals. Nothing is changed in UniFi.")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S")
     opts = json.loads(Path("/data/options.json").read_text())
     describe_secrets(opts)
+    if DEV:
+        apply_dev(opts)
     key = (opts.pop("site_manager_api_key", "") or "").strip()
     if not key:
         log.error("Set site_manager_api_key in the add-on configuration.")
@@ -303,7 +375,8 @@ def main() -> None:
         log.error("Status page couldn't start: %s", e)
     try:
         from ha_events import listen
-        listen(m)
+        if not DEV:
+            listen(m)
     except Exception as e:  # noqa: BLE001
         log.error("Phone approval buttons unavailable: %s", e)
     token = (opts.get("report_api_token") or "").strip()

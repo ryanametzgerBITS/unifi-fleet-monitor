@@ -57,6 +57,7 @@ class FastResult:
     hosts: list = field(default_factory=list)
     device_count: int = 0
     summary: list = field(default_factory=list)   # one entry per console, for the status page
+    sites: list = field(default_factory=list)     # raw /v1/sites (for the hourly internet figures)
     ok: bool = False
 
 
@@ -264,6 +265,7 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
                    " There's no working backup line, so the site is offline while it lasts.")))
     _diagnose(res.conditions, sites, offline, names, rules, now)
     res.summary = _summary(hosts, sites, groups, names, rules)
+    res.sites = sites
     res.ok = True
     return res
 
@@ -358,7 +360,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
         pw = wans.get(prim) or {}
         backups = [((w.get("ispInfo") or {}).get("name") or n) for n, w in wans.items()
                    if n != prim and w.get("portUp") and w.get("ispInfo")]
-        wan_by_host[hid] = {"isp": (pw.get("ispInfo") or {}).get("name") or prim,
+        wan_by_host[hid] = {"isp": (pw.get("ispInfo") or {}).get("name") or prim, "line": prim,
                             "up": pw.get("portUp") is not False, "backup": backups[0] if backups else None}
     out = []
     for h in hosts:
@@ -375,6 +377,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
             if d.get("status") != "online" and not d.get("isConsole"):
                 dname = d.get("name") or d.get("model") or "device"
                 offline.append({"name": dname, "model": d.get("model"),
+                                "key": f"device_offline:{hid}:{d.get('mac') or d.get('id')}",
                                 "expected": bool(rules.suppressed("device_offline", name, dname))})
         apps = {c.get("name"): ("ok" if c.get("state") == "active" and c.get("status") == "ok" else c.get("state") or "?")
                 for c in rs.get("controllers") or []
@@ -388,11 +391,14 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                     "devices_list": sorted([{"name": d.get("name") or d.get("model") or "device", "model": d.get("model"),
                                              "online": d.get("status") == "online", "line": d.get("productLine"),
                                              "version": d.get("version"),
+                                             "key": None if d.get("status") == "online"
+                                             else f"device_offline:{hid}:{d.get('mac') or d.get('id')}",
                                              "expected": d.get("status") != "online" and bool(rules.suppressed(
                                                  "device_offline", name, d.get("name") or d.get("model") or ""))}
                                             for d in dl if not d.get("isConsole")],
                                            key=lambda x: (x["online"], x["name"].casefold())),
-                    "version": rs.get("version")})
+                    "version": rs.get("version"),
+                    "backup": (h.get("latestBackupTime") or None) if h.get("owner") else None})
     return out
 
 
@@ -472,8 +478,10 @@ def _primary(wans: dict, override: str | None) -> str | None:
 
 # ------------------------------------------------------------------ deep checks (owned consoles)
 
-def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: int, on_devices=None):
-    """Returns (conditions, events, families_ok)."""
+def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: int, on_devices=None,
+                health: dict | None = None):
+    """Returns (conditions, events, families_ok). Fills health[host id] = {"ups": [...], "drives": [...]}
+    for the status page's backups-and-health view."""
     conds, events, ok = [], [], set()
     now = time.time()
     for h in hosts:
@@ -493,6 +501,9 @@ def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: 
             else:
                 for d in data.get("data") or []:
                     conds.extend(_gateway_ups(d, hid, name, fam, rules))
+                if health is not None:
+                    health.setdefault(hid, {})["ups"] = [_ups_info(d) for d in data.get("data") or []
+                                                         if isinstance(d.get("vbms_table"), dict)]
                 if on_devices:
                     try:
                         on_devices(hid, data.get("data") or [])
@@ -504,6 +515,8 @@ def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: 
                 good = False
             else:
                 conds.extend(_protect(nvr, hid, name, fam, rules))
+                if health is not None:
+                    health.setdefault(hid, {})["drives"] = _drive_info(nvr)
             last = store.get_meta(f"protect_events:{hid}", None) or int((now - interval_s - 60) * 1000)
             end = int(now * 1000)
             ev, err = api.connector_get(hid, f"protect/api/events?start={last}&end={end}&types=offline&limit=50")
@@ -550,6 +563,26 @@ def _gateway_ups(d: dict, hid: str, name: str, fam: str, rules: Rules) -> list:
             out.append(Condition(f"ups_battery_low:{hid}:{d.get('mac')}", "ups_battery_low", fam, name, "warning",
                                  f"{name}: UPS battery low ({pct}%)",
                                  f"{dname} battery is at {pct}% and not charging.", dname))
+    return out
+
+
+def _ups_info(d: dict) -> dict:
+    v = d.get("vbms_table") or {}
+    bp = v.get("battpool") or {}
+    return {"name": d.get("name") or d.get("model") or "UPS", "pct": bp.get("batteryLevel"),
+            "minutes": int((bp.get("timeToRemain") or 0) / 60) or None, "on_battery": bool(v.get("is_battery_mode")),
+            "charging": bool(bp.get("ischarging"))}
+
+
+def _drive_info(nvr: dict) -> list:
+    us = (nvr.get("systemInfo") or {}).get("ustorage") or {}
+    out = []
+    for dk in us.get("disks") or []:
+        if dk.get("state") == "nodisk":
+            continue
+        out.append({"slot": dk.get("slot"), "model": dk.get("model"), "healthy": dk.get("healthy"),
+                    "state": dk.get("state"), "hours": dk.get("poweronhrs"), "bad": dk.get("bad_sector") or 0,
+                    "temp": dk.get("temperature")})
     return out
 
 

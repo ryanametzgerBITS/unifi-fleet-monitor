@@ -109,6 +109,32 @@ console are held back: the device restarts, and a bridge's partner or anything c
 Problems that were already open before the update stay as they are, and a device that's still offline after the
 10 minutes alerts as usual. Updates installed from the console itself aren't known to the monitor, so they still alert.
 
+## Dashboard features (0.11)
+
+- **Night-time installs.** Each waiting update has **Install now** and **Tonight (2:00 AM)**; a site with
+  several has **Install all tonight / now**, which installs one device every 10 minutes so a site never loses
+  all its Wi-Fi at once. Scheduled installs show "Scheduled for ..." with **Cancel**. The hour is the
+  `install_hour` setting (default 2). At that time the console is asked again whether the update is still
+  waiting and the device online, as with Install now.
+- **Maintenance mode.** In a site's panel: mute the site for 1, 2, 4 or 8 hours (end early or extend any time).
+  New problems at that site don't alert and aren't recorded as incidents; problems already open stay as they are,
+  and whatever is still wrong when it ends alerts as usual. For on-site work, console-side installs or a planned
+  restart. Shown as a 🔧 chip on the card and a tile at the top.
+- **Internet reliability.** The provider's hourly figures for each site's main line (Site Manager, kept 100 days):
+  a 7-day response-time chart with outage hours marked, hours with drops and total downtime (7 and 30 days),
+  average response and packet loss. They catch drops of a minute or two that are too short for the 2-minute
+  checks. A card chip shows "N h with drops (7 d)". **Email me an ISP ticket draft** fills in exact times.
+- **Backups & health.** A tile and a site section, for consoles Butcher IT owns: cloud backup age (flagged after
+  14 days or none on record), UPS battery and runtime, recording drives (health, bad sectors, age; flagged past
+  about 40,000 hours).
+- **Atera links.** A problem that opened an Atera ticket links to it.
+- **Client view.** Each client site's grade from the monthly report (with the trend) and open recommendations,
+  on the card and in the panel. Sent from the Mac after the monthly reports with
+  `python3 push_dashboard.py` (to the data port; only grades, counts and site names).
+- **Longer uptime.** 7, 30 and 90 days in the site panel (counted from when the monitor started).
+- **Polish.** Offline devices show how long they've been offline; filters for All / Needs attention / Updates /
+  Maintenance (remembered); a **Notes** box per site (kept in the add-on's own data, never in this repository).
+
 ## Atera
 
 Create an API key in Atera (Admin → API) and paste it into `atera_api_key`, and put your own email in

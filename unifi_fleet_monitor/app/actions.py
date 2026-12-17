@@ -95,27 +95,47 @@ def updating_hosts(store, now: float) -> dict[str, str]:
     device restarts, and a bridge's partner or anything behind it drops for a few minutes too."""
     out: dict[str, str] = {}
     for r in store.db.execute(
-            "SELECT host_id, target FROM actions WHERE kind='upgrade' AND (status IN ('approved','running') "
+            "SELECT host_id, target, status FROM actions WHERE kind='upgrade' AND (status IN ('approved','running') "
             "OR (status='done' AND finished > ?))", (now - UPDATE_QUIET_S,)).fetchall():
-        out[r["host_id"]] = (json.loads(r["target"] or "{}").get("device")) or "a device"
+        t = json.loads(r["target"] or "{}")
+        if r["status"] == "approved" and (t.get("run_at") or 0) > now:
+            continue   # scheduled for later: not quiet yet
+        out[r["host_id"]] = t.get("device") or "a device"
     return out
 
 
-def hold_for_updates(store, conds: list, now: float) -> list:
-    """Drop new device_offline conditions on consoles in updating_hosts(). Problems already open stay as they
-    are (so nothing is falsely reported resolved); a device still offline after the quiet window alerts as usual."""
+def maintenance(store, now: float) -> dict[str, dict]:
+    """Sites in maintenance mode right now: site name -> {"until", "since", "note"}."""
+    return {s: v for s, v in (store.get_meta("maintenance", {}) or {}).items() if (v.get("until") or 0) > now}
+
+
+def hold(store, conds: list, now: float, maint_consoles: set[str] | None = None) -> list:
+    """Drop NEW problems that are expected right now:
+    - device_offline on a console where an approved firmware update is running (or finished < 10 min ago);
+    - anything on a console whose site is in maintenance mode.
+    Problems already open stay as they are (so nothing is falsely reported resolved); whatever is still wrong
+    once the update window or maintenance ends alerts as usual."""
     quiet = updating_hosts(store, now)
-    if not quiet:
+    maint_consoles = maint_consoles or set()
+    if not quiet and not maint_consoles:
         return conds
     known = {row["key"] for row in store.conditions()}
     keep = []
     for c in conds:
-        hid = next((h for h in quiet if c.key.startswith(f"device_offline:{h}:")), None)
-        if c.check == "device_offline" and hid and c.key not in known:
-            log.info("Held back during the %s update: %s", quiet[hid], c.title)
-            continue
+        if c.key not in known:
+            if c.console in maint_consoles:
+                log.info("Held back (maintenance mode): %s", c.title)
+                continue
+            hid = next((h for h in quiet if c.key.startswith(f"device_offline:{h}:")), None)
+            if c.check == "device_offline" and hid:
+                log.info("Held back during the %s update: %s", quiet[hid], c.title)
+                continue
         keep.append(c)
     return keep
+
+
+def hold_for_updates(store, conds: list, now: float) -> list:
+    return hold(store, conds, now)
 
 
 # ------------------------------------------------------------------ proposals
@@ -175,13 +195,63 @@ def propose(store, cond, hosts_by_name: dict, opts: dict | None = None) -> list[
     return out
 
 
-def propose_upgrade(store, hid: str, console: str, upd: dict) -> dict:
+def next_install_time(hour: int, now: float | None = None) -> float:
+    """The next time the clock (local time) reaches hour:00."""
+    now = now or time.time()
+    lt = time.localtime(now)
+    t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hour, 0, 0, 0, 0, -1))
+    return t if t > now + 60 else time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, hour, 0, 0, 0, 0, -1))
+
+
+def propose_upgrade(store, hid: str, console: str, upd: dict, run_at: float | None = None) -> dict:
     to = upd.get("to") or "the latest version"
-    return _add(store, None, "upgrade", hid, f"Update {upd['name']} to {to}",
-                f"Installs firmware {to} on {upd['name']} ({upd.get('model') or 'device'}), now on {upd.get('from')}. "
-                "The device restarts and is offline for a few minutes.",
-                {"console": console, "mac": norm(upd["mac"]), "device": upd["name"], "from": upd.get("from"),
-                 "to": upd.get("to")})
+    t = {"console": console, "mac": norm(upd["mac"]), "device": upd["name"], "from": upd.get("from"), "to": upd.get("to")}
+    if run_at:
+        t["run_at"] = run_at
+    a = _add(store, None, "upgrade", hid, f"Update {upd['name']} to {to}",
+             f"Installs firmware {to} on {upd['name']} ({upd.get('model') or 'device'}), now on {upd.get('from')}. "
+             "The device restarts and is offline for a few minutes."
+             + (f" Scheduled for {local(run_at)}." if run_at else ""), t)
+    if run_at:   # a scheduled install must stay approvable until it runs
+        store.db.execute("UPDATE actions SET expires=? WHERE id=?", (run_at + 3600, a["id"]))
+        store.commit()
+    return a
+
+
+def scheduled_upgrades(store) -> list[dict]:
+    """Approved updates waiting for their time (target.run_at in the future)."""
+    out = []
+    for r in store.db.execute("SELECT id, host_id, console, title, target FROM actions WHERE kind='upgrade' "
+                              "AND status='approved'").fetchall():
+        t = json.loads(r["target"] or "{}")
+        if t.get("run_at"):
+            out.append({"id": r["id"], "host_id": r["host_id"], "console": r["console"], "title": r["title"],
+                        "mac": t.get("mac"), "device": t.get("device"), "run_at": t["run_at"]})
+    return out
+
+
+def cancel_scheduled(db_path, action_id: int) -> tuple[bool, str]:
+    db = sqlite3.connect(str(db_path), timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        r = db.execute("SELECT * FROM actions WHERE id=?", (action_id,)).fetchone()
+        if not r or r["kind"] != "upgrade" or r["status"] != "approved" \
+                or not json.loads(r["target"] or "{}").get("run_at"):
+            return False, "not a scheduled update that's still waiting"
+        db.execute("UPDATE actions SET status='dismissed', finished=?, result='Cancelled before it ran.' WHERE id=?",
+                   (time.time(), action_id))
+        db.commit()
+        log.info("Scheduled action %s cancelled: %s", action_id, r["title"])
+        return True, "cancelled"
+    finally:
+        db.close()
+
+
+def propose_isp_ticket(store, hid: str, console: str) -> dict:
+    """On demand from the status page."""
+    return _add(store, None, "isp_ticket", hid, "Email me an ISP ticket draft",
+                "Emails you a ready-to-send ticket for the provider with the exact times and numbers.",
+                {"console": console})
 
 
 def propose_speedtest(store, hid: str, console: str) -> dict:
@@ -226,6 +296,8 @@ def run_pending(m) -> None:
     for r in store.db.execute("SELECT * FROM actions WHERE status IN ('approved','running') ORDER BY id").fetchall():
         try:
             if r["status"] == "approved":
+                if (json.loads(r["target"] or "{}").get("run_at") or 0) > now:
+                    continue   # scheduled for later (e.g. a night-time update)
                 _start(m, r, now)
             else:
                 _poll(m, r, now)

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 (2026-12-17)
+Tested first in the Dev copy (UniFi Fleet Monitor (Dev) 0.11.0-dev.1).
+- Night-time installs: Install now / Tonight (install_hour, default 2 AM) for each update, Install all for a
+  site (one device every 10 minutes), Cancel for scheduled ones. The console is re-checked when each one runs.
+- Maintenance mode per site (1-8 hours, end early or extend): new problems there don't alert or count as incidents.
+- Internet reliability from the provider's hourly figures (kept 100 days): 7-day response-time chart with outage
+  hours, drops and downtime over 7/30 days, ISP ticket draft button.
+- Backups & health tile and site section (owned consoles): cloud backup age, UPS battery/runtime, recording drives.
+- Atera ticket links on problems; client grades and open recommendations (sent by push_dashboard.py on the Mac,
+  data port POST /api/client_view with the report token); 30/90-day uptime; "offline for ..." times;
+  site filters; per-site notes.
+
 ## 0.10.3 (2026-12-16)
 - No "device offline" alerts or incidents on a console while a firmware update you approved runs there, or for
   10 minutes after it finishes (the bridge partner and devices behind it drop too). Open problems are unaffected.

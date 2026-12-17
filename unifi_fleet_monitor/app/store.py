@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS actions (
 );
 CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
 CREATE TABLE IF NOT EXISTS atera_tickets (condition_key TEXT PRIMARY KEY, ticket_id INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS isp_hourly (host_id TEXT, ts REAL, latency REAL, max_latency REAL, loss REAL,
+  down_s REAL, PRIMARY KEY (host_id, ts));
 CREATE TABLE IF NOT EXISTS pings (ip TEXT PRIMARY KEY, ever_answered INTEGER, last_ok REAL, last_try REAL, fails INTEGER);
 """
 
@@ -114,6 +116,11 @@ class Store:
     def add_poll(self, ts: float, consoles: int, up: int, devices: int, online: int) -> None:
         self.db.execute("INSERT OR REPLACE INTO polls VALUES (?,?,?,?,?)", (ts, consoles, up, devices, online))
         self.db.execute("DELETE FROM polls WHERE ts < ?", (ts - 400 * 86400,))
+
+    def save_isp_hour(self, hid: str, ts: float, latency, max_latency, loss, down_s) -> None:
+        self.db.execute("INSERT OR REPLACE INTO isp_hourly VALUES (?,?,?,?,?,?)",
+                        (hid, ts, latency, max_latency, loss, down_s))
+        self.db.execute("DELETE FROM isp_hourly WHERE ts < ?", (ts - 100 * 86400,))
 
     def commit(self) -> None:
         self.db.commit()
