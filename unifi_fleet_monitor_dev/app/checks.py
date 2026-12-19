@@ -263,6 +263,10 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
         isp = ((pw.get("ispInfo") or {}).get("name")) or prim
         backups = [((w.get("ispInfo") or {}).get("name") or n) for n, w in wans.items()
                    if n != prim and w.get("portUp") and w.get("ispInfo") and (w.get("wanUptime") or 0) >= 50]
+        if not port_down and not down_buckets and not backups:
+            # Only the uptime figure is low (it lags, e.g. reads 0% for a while after the router restarts its
+            # internet service). With no backup line, the console reaching the UniFi cloud proves this line works.
+            continue
         if port_down:
             why = f"{prim} ({isp}) reports its port down (cable, modem or router port)."
         else:
