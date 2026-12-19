@@ -109,6 +109,31 @@ console are held back: the device restarts, and a bridge's partner or anything c
 Problems that were already open before the update stay as they are, and a device that's still offline after the
 10 minutes alerts as usual. Updates installed from the console itself aren't known to the monitor, so they still alert.
 
+## Dashboard features (0.12)
+
+- **Equipment lifecycle.** Tile, card chip and site section: devices Ubiquiti marks end of life (the console's own
+  flag on owned consoles; Ubiquiti's Legacy list by model elsewhere, e.g. USG-Pro) and app updates blocked by an old
+  device.
+- **Alert history.** Tile and panel: every alert with each channel's result (sent / not set up / failed), and per
+  channel the last delivery, so a broken channel stands out. Kept 90 days.
+- **Wi-Fi per site.** Connection success and failures (7 days), devices on Wi-Fi now, and per access point:
+  satisfaction, channel and how busy each channel is. Flagged under 80% satisfaction or 60% channel use.
+- **Cameras & accessories.** Disconnects and poor-connection (recording gap) events per device, last 7 days, with
+  the recorder's storage use. Devices in `suppress` show as expected.
+- **Security.** Threat protection on/off and threats blocked or only flagged, last 7 days.
+- **Speed tests.** Chart of the router's daily speed tests on the main line, last 14 days.
+- **Sign-ins & changes.** Who signed in to Network (count, how, last time) and the configuration changes, last 7
+  days. Addresses are left out.
+- **External checks.** `heartbeat_checks`: `site or console name part | label | badge JSON URL` (Healthchecks.io →
+  project → Badges → JSON). Shown as a green/red chip on that site's card, checked every 5 minutes. The URL stays in
+  the add-on settings.
+- **Home Assistant site sensors.** `sensor.unifi_site_<site>` : ok / problem /
+  down / maintenance, with problems and device counts as attributes. Off with `site_sensors: false`.
+- **Public IP changes.** An info alert when a site's main-line public address changes; the site's internet section
+  shows the address and the last change. Mute per site with a suppress rule for `ip_change`.
+- Wi-Fi, cameras, security, speed tests and changes are collected once an hour in the background (owned consoles
+  only); everything else updates with the normal checks.
+
 ## Dashboard features (0.11)
 
 - **Night-time installs.** Each waiting update has **Install now** and **Tonight (2:00 AM)**; a site with

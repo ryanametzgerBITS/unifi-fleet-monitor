@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 (2026-12-19)
+From the Dev copy (0.12.0-dev.1).
+- Equipment lifecycle: end-of-life / Legacy devices and app updates blocked by an old device (tile, chip, section).
+- Alert history with each channel's result and last delivery (90 days).
+- Wi-Fi per site (connection success, per-AP satisfaction, channel use), cameras & accessories disconnects and
+  recording gaps, security (threat protection, threats blocked), 14-day speed-test chart, sign-ins & changes.
+  Collected hourly in the background for owned consoles.
+- heartbeat_checks: Healthchecks.io badge status on a site's card. site_sensors: one HA sensor per site
+  (sensor.unifi_site_<site>). Public IP change alerts (suppress with check ip_change).
+
 ## 0.11.0 (2026-12-17)
 Tested first in the Dev copy (UniFi Fleet Monitor (Dev) 0.11.0-dev.1).
 - Night-time installs: Install now / Tonight (install_hour, default 2 AM) for each update, Install all for a

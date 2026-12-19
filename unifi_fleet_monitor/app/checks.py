@@ -58,6 +58,7 @@ class FastResult:
     device_count: int = 0
     summary: list = field(default_factory=list)   # one entry per console, for the status page
     sites: list = field(default_factory=list)     # raw /v1/sites (for the hourly internet figures)
+    events: list = field(default_factory=list)    # one-off events (public IP changes)
     ok: bool = False
 
 
@@ -125,6 +126,18 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
         ip = (wans.get(prim) or {}).get("externalIp") if prim else None
         if ip:
             site_ip[s.get("hostId")] = ip
+    # public IP of each site's main line: alert when it changes (VPNs and allow-lists depend on it)
+    for hid, ip in list(site_ip.items()):
+        old = store.get_meta(f"public_ip:{hid}", None)
+        if old and old != ip and not rules.suppressed("ip_change", names.get(hid, "")):
+            con = names.get(hid, hid)
+            res.events.append(Event(f"ip_change:{hid}:{int(now)}", "ip_change", con, "info",
+                                    f"{con}: public IP changed",
+                                    f"The main internet line's public address changed from {old} to {ip}. "
+                                    "Update any VPN, DNS or allow-list that uses the old address.", now))
+        if old != ip:
+            store.set_meta(f"public_ip:{hid}", ip)
+            store.set_meta(f"public_ip_changed:{hid}", {"at": now, "old": old, "new": ip} if old else None)
     for h in hosts:
         site_ip.setdefault(h["id"], h.get("ipAddress"))
     pings = ping_all({ip for ip in site_ip.values() if ip})
@@ -347,6 +360,13 @@ def refine_updates(summary: list, fw_by_host: dict) -> None:
                 u.update(install=False, how="The console doesn't offer an update for it right now.")
 
 
+# Ubiquiti's "Legacy" products (help.ui.com "Vintage and Legacy Products": no more updates), by Site Manager
+# shortname. Used for consoles the key doesn't own; on owned consoles the console's own model_in_eol flag is used.
+LEGACY_MODELS = {"UGW3": "USG", "UGW4": "USG-Pro", "UGWXG": "USG-XG-8", "UCK": "Cloud Key (1st gen)",
+                 "BZ2": "UAP", "BZ2LR": "UAP-LR", "U7O": "UAP-Outdoor", "U7P": "UAP-Pro", "U7E": "UAP-AC",
+                 "U7Ev2": "UAP-AC", "U7O5": "UAP-Outdoor-5", "U7IW": "UAP-IW"}
+
+
 def _summary(hosts, sites, groups, names, rules) -> list:
     """Per-console snapshot for the status page (no addresses or other site details beyond names)."""
     devs = {g.get("hostId"): g.get("devices") or [] for g in groups}
@@ -360,7 +380,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
         pw = wans.get(prim) or {}
         backups = [((w.get("ispInfo") or {}).get("name") or n) for n, w in wans.items()
                    if n != prim and w.get("portUp") and w.get("ispInfo")]
-        wan_by_host[hid] = {"isp": (pw.get("ispInfo") or {}).get("name") or prim, "line": prim,
+        wan_by_host[hid] = {"isp": (pw.get("ispInfo") or {}).get("name") or prim, "line": prim, "ip": pw.get("externalIp"),
                             "up": pw.get("portUp") is not False, "backup": backups[0] if backups else None}
     out = []
     for h in hosts:
@@ -391,6 +411,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                     "devices_list": sorted([{"name": d.get("name") or d.get("model") or "device", "model": d.get("model"),
                                              "online": d.get("status") == "online", "line": d.get("productLine"),
                                              "version": d.get("version"),
+                                             "legacy": LEGACY_MODELS.get(d.get("shortname") or ""),
                                              "key": None if d.get("status") == "online"
                                              else f"device_offline:{hid}:{d.get('mac') or d.get('id')}",
                                              "expected": d.get("status") != "online" and bool(rules.suppressed(
@@ -502,8 +523,13 @@ def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: 
                 for d in data.get("data") or []:
                     conds.extend(_gateway_ups(d, hid, name, fam, rules))
                 if health is not None:
-                    health.setdefault(hid, {})["ups"] = [_ups_info(d) for d in data.get("data") or []
-                                                         if isinstance(d.get("vbms_table"), dict)]
+                    dd = data.get("data") or []
+                    hh = health.setdefault(hid, {})
+                    hh["ups"] = [_ups_info(d) for d in dd if isinstance(d.get("vbms_table"), dict)]
+                    hh["eol"] = [{"name": d.get("name") or d.get("model"), "model": d.get("model"),
+                                  "mac": str(d.get("mac") or "").replace(":", "").lower()}
+                                 for d in dd if d.get("model_in_eol")]
+                    hh["aps"] = [_ap_info(d) for d in dd if d.get("type") == "uap" or d.get("radio_table_stats")]
                 if on_devices:
                     try:
                         on_devices(hid, data.get("data") or [])
@@ -516,7 +542,12 @@ def deep_checks(api: SiteManager, rules: Rules, store, hosts: list, interval_s: 
             else:
                 conds.extend(_protect(nvr, hid, name, fam, rules))
                 if health is not None:
-                    health.setdefault(hid, {})["drives"] = _drive_info(nvr)
+                    hh = health.setdefault(hid, {})
+                    hh["drives"] = _drive_info(nvr)
+                    st = ((nvr.get("systemInfo") or {}).get("storage") or {})
+                    hh["recording"] = {"retention_days": nvr.get("estimatedHqRetentionDays"),
+                                       "used_pct": round(100 * st["used"] / st["size"], 1)
+                                       if st.get("size") and st.get("used") is not None else None}
             last = store.get_meta(f"protect_events:{hid}", None) or int((now - interval_s - 60) * 1000)
             end = int(now * 1000)
             ev, err = api.connector_get(hid, f"protect/api/events?start={last}&end={end}&types=offline&limit=50")
@@ -572,6 +603,16 @@ def _ups_info(d: dict) -> dict:
     return {"name": d.get("name") or d.get("model") or "UPS", "pct": bp.get("batteryLevel"),
             "minutes": int((bp.get("timeToRemain") or 0) / 60) or None, "on_battery": bool(v.get("is_battery_mode")),
             "charging": bool(bp.get("ischarging"))}
+
+
+def _ap_info(d: dict) -> dict:
+    radios = []
+    for r in d.get("radio_table_stats") or []:
+        radios.append({"band": {"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}.get(r.get("radio"), r.get("radio")),
+                       "channel": r.get("channel"), "use": r.get("cu_total"), "clients": r.get("num_sta")})
+    return {"name": d.get("name") or d.get("model") or "AP", "clients": d.get("num_sta") or 0,
+            "satisfaction": d.get("satisfaction") if (d.get("satisfaction") or -1) >= 0 else None,
+            "online": d.get("state") == 1, "radios": radios}
 
 
 def _drive_info(nvr: dict) -> list:

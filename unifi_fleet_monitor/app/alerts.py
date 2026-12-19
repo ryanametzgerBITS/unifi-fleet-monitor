@@ -37,6 +37,7 @@ class Alerter:
         self.dry = bool(opts.get("dry_run"))
         self.ha_token = os.environ.get("SUPERVISOR_TOKEN")
         self.sent: list[tuple] = []   # for local dry runs
+        self.record = None             # callable(severity, title, {channel: result}); set by the monitor
         self.push_services = self._check_push()
 
     def _check_push(self) -> list[str]:
@@ -81,26 +82,39 @@ class Alerter:
             body += "\nSuggested (needs your approval: tap on the alert or use the status page): " + \
                 "; ".join(a["title"] for a in self._actions) + "."
         self.sent.append((severity, head, body, channels))
+        results: dict[str, str] = {}
         if self.dry:
             log.info("[dry run] %s -> %s: %s | %s", severity, ",".join(channels) or "-", head, body)
-            return
+            results = {ch: "dry run" for ch in channels}
+            return self._record(severity, title, results)
         for ch in channels:
             try:
-                getattr(self, f"_{ch}")(severity, head, body)
+                r = getattr(self, f"_{ch}")(severity, head, body)
+                results[ch] = "not set up" if r is False else "sent"
             except urllib.error.HTTPError as e:
                 try:
                     why = e.read().decode(errors="replace")[:300]
                 except Exception:  # noqa: BLE001
                     why = ""
                 log.warning("%s alert failed: HTTP %s %s", ch, e.code, why)
+                results[ch] = f"failed: HTTP {e.code}"
             except Exception as e:  # noqa: BLE001 - one bad channel must not block the others
                 log.warning("%s alert failed: %s", ch, type(e).__name__ + ": " + str(e)[:200])
+                results[ch] = f"failed: {type(e).__name__}"
+        self._record(severity, title, results)
+
+    def _record(self, severity: str, title: str, results: dict) -> None:
+        if self.record:
+            try:
+                self.record(severity, title, results)
+            except Exception as e:  # noqa: BLE001 - history must never block alerts
+                log.warning("Couldn't save alert history: %s", type(e).__name__)
 
     # --------------------------------------------------------------- channels
     def _push(self, severity: str, head: str, body: str) -> None:
         services = self.push_services
         if not services or not self.ha_token:
-            return
+            return False
         data: dict = {"title": head, "message": body}
         if severity == "critical":
             data["data"] = {"push": {"sound": {"name": "default", "critical": 1, "volume": 1.0}},
@@ -119,7 +133,7 @@ class Alerter:
     def _teams(self, severity: str, head: str, body: str) -> None:
         url = self.o.get("teams_webhook_url")
         if not url:
-            return
+            return False
         color = {"critical": "Attention", "warning": "Warning", "resolved": "Good"}.get(severity, "Default")
         card = {"type": "message", "attachments": [{
             "contentType": "application/vnd.microsoft.card.adaptive",
@@ -134,7 +148,7 @@ class Alerter:
         to = self.o.get("email_to") or []
         host = self.o.get("smtp_host")
         if not to or not host:
-            return
+            return False
         msg = EmailMessage()
         msg["Subject"] = head
         msg["From"] = self.o.get("email_from") or self.o.get("smtp_username")
@@ -156,7 +170,7 @@ class Alerter:
         sid, token, frm = self.o.get("twilio_account_sid"), self.o.get("twilio_auth_token"), self.o.get("twilio_from")
         to = self.o.get("sms_to") or []
         if not (sid and token and frm and to):
-            return
+            return False
         auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
         text = (head + "\n" + body)[:600]
         for n in to:
@@ -174,6 +188,16 @@ class Alerter:
             _post(url if ok else url + "/fail", note.encode()[:10000], {"Content-Type": "text/plain"}, timeout=10)
         except Exception as e:  # noqa: BLE001
             log.warning("Healthchecks ping failed: %s", type(e).__name__)
+
+    def ha_state(self, entity: str, state, attributes: dict) -> None:
+        if not self.ha_token:
+            return
+        try:
+            _post(f"http://supervisor/core/api/states/{entity}",
+                  json.dumps({"state": state, "attributes": attributes}).encode(),
+                  {"Authorization": f"Bearer {self.ha_token}", "Content-Type": "application/json"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("HA state update failed for %s: %s", entity, type(e).__name__)
 
     def ha_sensor(self, state: int, attributes: dict) -> None:
         if not self.ha_token:
