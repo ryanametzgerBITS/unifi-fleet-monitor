@@ -53,6 +53,10 @@ class Monitor:
         self.console_fw: dict = {}     # host id -> console_firmware() from the last deep check
         self.health: dict = {}         # host id -> {"ups": [...], "drives": [...]} from the last deep check
         self.sites_raw: list = []      # /v1/sites from the last fast check
+        from extras import Collector
+        self.extras = Collector(self)
+        self._sensor_sent: dict = {}   # site sensor entity -> (state, time sent)
+        self.alerter.record = self._record_alert
         self.last_check: float | None = None
         self.started = time.time()
         self.db_path = data_dir / "monitor.db"
@@ -60,6 +64,48 @@ class Monitor:
         self.baseline = not self.store.get_meta("initialized", False)
 
     # ----------------------------------------------------------------- engine
+    def _record_alert(self, severity: str, title: str, results: dict) -> None:
+        """Alert history (any thread: alerts are also sent from the phone-approval listener)."""
+        import sqlite3
+        db = sqlite3.connect(str(self.db_path), timeout=10)
+        try:
+            with db:
+                db.execute("INSERT INTO alerts (ts, severity, title, results) VALUES (?,?,?,?)",
+                           (time.time(), severity, title[:300], json.dumps(results)))
+                db.execute("DELETE FROM alerts WHERE ts < ?", (time.time() - 90 * 86400,))
+        finally:
+            db.close()
+
+    def site_sensors(self, now: float) -> None:
+        """One Home Assistant sensor per site: ok / problem / down / maintenance, for HA dashboards and
+        automations. Sent when the state changes and every 15 minutes (HA forgets API-set states on restart)."""
+        if not self.alerter.ha_token or self.o.get("site_sensors") is False:
+            return
+        import re
+        from web import Status
+        prefix = "sensor.unifi_dev_site_" if self.o.get("_dev") else "sensor.unifi_site_"
+        open_rows = [r for r in self.store.conditions() if r["alerted"]]
+        maint = actions.maintenance(self.store, now)
+        for g in Status(self).groups():
+            names = {c["name"] for c in g["consoles"]}
+            mine = [r for r in open_rows if r["console"] in names]
+            down = any(not c["connected"] for c in g["consoles"]) or any(
+                r["severity"] == "critical" and not r["acked_at"] for r in mine)
+            state = "maintenance" if g["site"] in maint else "down" if down else "problem" if any(
+                not r["acked_at"] for r in mine) else "ok"
+            ent = prefix + re.sub(r"[^a-z0-9]+", "_", g["site"].lower()).strip("_")
+            last = self._sensor_sent.get(ent)
+            if last and last[0] == state and now - last[1] < 900:
+                continue
+            self.alerter.ha_state(ent, state, {
+                "friendly_name": f"UniFi {g['site']}" + (" (Dev)" if self.o.get("_dev") else ""),
+                "icon": {"ok": "mdi:check-network", "problem": "mdi:alert", "down": "mdi:lan-disconnect",
+                         "maintenance": "mdi:wrench"}[state],
+                "client": g["client"], "problems": [r["title"] for r in mine],
+                "devices": sum(c["devices"] for c in g["consoles"]),
+                "devices_online": sum(c["devices_online"] for c in g["consoles"])})
+            self._sensor_sent[ent] = (state, now)
+
     def maint_consoles(self, now: float) -> set[str]:
         """Console names at sites that are in maintenance mode right now."""
         active = actions.maintenance(self.store, now)
@@ -153,7 +199,12 @@ class Monitor:
                             sum(c["devices"] for c in res.summary), sum(c["devices_online"] for c in res.summary))
         self.sites_raw = res.sites
         self.process(res.conditions, {"fast", "monitor"}, now)
+        self.events(res.events, now)
         self.alerter.heartbeat(True)
+        try:
+            self.site_sensors(now)
+        except Exception:  # noqa: BLE001
+            log.exception("site sensors failed")
         self.update_sensor(now)
         log.info("Checked %d consoles, %d devices: %d problems open", len(self.hosts), self.devices,
                  sum(1 for r in self.store.conditions() if r["alerted"]))
@@ -289,6 +340,7 @@ class Monitor:
                 except Exception:  # noqa: BLE001
                     log.exception("deep checks failed")
                 next_deep = now + deep_s
+            self.extras.maybe_run(now)
             if now >= next_isp and self.summary:
                 try:
                     self.isp_hourly()

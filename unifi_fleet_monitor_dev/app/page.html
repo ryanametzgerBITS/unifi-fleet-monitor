@@ -137,8 +137,31 @@ function healthItems(c) {
   return out;
 }
 const siteHealth = g => g.consoles.flatMap(c => healthItems(c).map(x => ({...x, console: c.name})));
+function lifecycle(g) {
+  const out = [], seen = new Set();
+  for (const c of g.consoles) {
+    for (const d of (c.health || {}).eol || []) { seen.add(d.name); out.push({name: d.name, model: d.model, why: "End of life (Ubiquiti)", console: c.name}); }
+    for (const d of c.devices_list || []) if (d.legacy && !seen.has(d.name)) { seen.add(d.name); out.push({name: d.name, model: d.model, why: `Legacy: no more updates (${d.legacy})`, console: c.name}); }
+    for (const u of c.updates || []) if (u.blocked) out.push({name: u.name, model: "", why: `Update to ${u.to || "newer version"} blocked by an old device`, console: c.name, blocked: true});
+  }
+  return out;
+}
+const ex = g => g.consoles.map(c => c.extras || {});
+function wifiOf(g) {
+  const w = ex(g).map(e => e.wifi).find(Boolean), aps = g.consoles.flatMap(c => ((c.health || {}).aps || []).map(a => ({...a, console: c.name})));
+  return w || aps.length ? {w, aps} : null;
+}
+function camGaps(g) {
+  const rows = ex(g).flatMap(e => ((e.cameras || {}).devices) || []);
+  return {rows, bad: rows.filter(d => !d.expected && (d.disconnects >= 3 || d.poor >= 5)), err: ex(g).some(e => (e.cameras || {}).error),
+    seen: ex(g).some(e => e.cameras)};
+}
+const secOf = g => ex(g).map(e => e.security).find(Boolean);
+const chgOf = g => ex(g).map(e => e.changes).filter(Boolean);
+const speedOf = g => (ex(g).find(e => e.speedtests && e.speedtests.length) || {}).speedtests || [];
+const hbBad = h => h.status === "down" || h.status === "late";
 const attention = g => g.state === "down" || g.state === "warn" || g.updates || g.maintenance || siteHealth(g).length
-  || g.consoles.some(c => (c.offline || []).some(d => !d.expected));
+  || g.consoles.some(c => (c.offline || []).some(d => !d.expected)) || (g.heartbeats || []).some(hbBad);
 function spark(series) {
   if (!series || series.length < 2) return `<p class="muted">No hourly figures yet (they load within the hour).</p>`;
   const W = 440, H = 80, t0 = series[0][0], t1 = series[series.length - 1][0], span = Math.max(t1 - t0, 1);
@@ -171,6 +194,10 @@ function render() {
     [`${data.incidents.length}`, "incidents, last 7 days", "incidents", data.incidents.length ? " bad" : ""],
     [`${data.updates || 0}`, data.scheduled ? `updates waiting · ${data.scheduled} scheduled` : "updates waiting", "updates", data.updates ? " upd" : ""],
     [`${hcount}`, "backups & health", "health", hcount ? " warnt" : ""]]
+    .concat([[`${data.sites.reduce((n, g) => n + lifecycle(g).length, 0)}`, "end-of-life & blocked", "lifecycle",
+      data.sites.some(g => lifecycle(g).length) ? " warnt" : ""],
+      [`${(data.alerts || {}).count7 || 0}`, Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? "alerts (7 d) · a channel is failing" : "alerts sent (7 d)", "alerts",
+       Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? " bad" : ""]])
     .concat(data.maintenance ? [[`${data.maintenance}`, "in maintenance", "maint", " mt"]] : [])
     .map(([b, s, k, cls]) => `<button class="tile click${cls}" data-open="${k}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const fl = [["all", "All sites"], ["attention", `Needs attention (${data.sites.filter(attention).length})`],
@@ -207,6 +234,11 @@ function render() {
       g.isp && g.isp.d7.outage_hours ? `<button class="chip click warn" data-open="site-internet" data-i="${si}">${g.isp.d7.outage_hours} h with drops (7 d) ›</button>` : "",
       siteHealth(g).length ? `<button class="chip click warn" data-open="site" data-i="${si}">♥ ${siteHealth(g).length} health ›</button>` : "",
       g.maintenance ? `<button class="chip click maint" data-open="site" data-i="${si}">🔧 Maintenance until ${new Date(g.maintenance.until * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})} ›</button>` : "",
+      lifecycle(g).length ? `<button class="chip click warn" data-open="site" data-i="${si}">⌛ ${lifecycle(g).length} end-of-life ›</button>` : "",
+      (() => { const w = wifiOf(g); return w && w.w && w.w.success != null && w.w.success < 90 ? `<button class="chip click warn" data-open="site" data-i="${si}">Wi-Fi ${Math.round(w.w.success)}% connects ›</button>` : ""; })(),
+      camGaps(g).bad.length ? `<button class="chip click warn" data-open="site" data-i="${si}">📷 ${camGaps(g).bad.length} device${camGaps(g).bad.length > 1 ? "s" : ""} dropping ›</button>` : "",
+      (g.heartbeats || []).map(h => `<button class="chip click ${hbBad(h) ? "bad" : ""}" data-open="site" data-i="${si}">${hbBad(h) ? "🔴" : h.status === "up" ? "🟢" : "⚪"} ${esc(h.label)} ${esc(h.status)} ›</button>`).join(""),
+      g.consoles.some(c => c.ip_changed) ? `<button class="chip click warn" data-open="site-internet" data-i="${si}">Public IP changed ›</button>` : "",
       g.client_view && g.client_view.grade ? `<button class="chip click grade" data-open="site" data-i="${si}">Grade ${esc(g.client_view.grade)}${{up: " ↑", down: " ↓"}[g.client_view.trend] || ""}${g.client_view.open_items ? " · " + g.client_view.open_items + " open" : ""} ›</button>` : ""].join("");
     const consoles = g.consoles.map((c, ci) => `<li>${c.connected ? "" : "🔴 "}<a href="#" class="lnk" data-open="console" data-i="${si}" data-c="${ci}">${esc(c.name)}</a> <span class="muted">${esc(c.model || "")}${c.owner ? "" : " · admin only"}</span>
       ${c.owner && c.wan && c.connected ? `<button class="mini" data-speed="${esc(c.id)}" data-console="${esc(c.name)}">Speed test</button>` : ""}
@@ -272,7 +304,8 @@ function internetBlock(g) {
   if (!i) return "";
   const st = (k, lbl) => { const d = i[k]; return `<div><b>${d.outage_hours}</b><span>hours with drops (${lbl})</span></div>
     <div><b>${dur(d.down_s)}</b><span>down in total (${lbl})</span></div>`; };
-  return `<h4>Internet reliability (provider's hourly figures)</h4>${spark(i.series)}
+  const ipl = g.consoles.filter(c => c.wan && c.wan.ip).map(c => `<small class="muted">Public IP ${esc(c.wan.ip)}${c.ip_changed ? ` · changed ${when(c.ip_changed.at)} (was ${esc(c.ip_changed.old)})` : ""}</small>`).join("");
+  return `<h4>Internet reliability (provider's hourly figures)</h4>${ipl}${spark(i.series)}
     <div class="stats">${st("d7", "7 d")}${st("d30", "30 d")}
       <div><b>${i.d7.avg_latency != null ? i.d7.avg_latency + " ms" : "?"}</b><span>avg response (7 d)</span></div>
       <div><b>${i.d7.avg_loss != null ? i.d7.avg_loss + "%" : "?"}</b><span>avg packet loss (7 d)</span></div>
@@ -290,6 +323,61 @@ function healthBlock(g) {
     for (const d of h.drives || []) rows.push(`<li>${dot((d.healthy && d.healthy !== "good") || d.bad ? "down" : (d.hours || 0) > 40000 ? "warn" : "")}<div class="t"><b>Recording drive ${esc(d.slot)}</b><small>${esc(d.model || "")} · health ${esc(d.healthy || "?")}${d.hours ? " · " + (d.hours / 8760).toFixed(1) + " years powered on" : ""}${d.temp ? " · " + d.temp + "°C" : ""}${d.bad ? " · " + d.bad + " bad sectors" : ""}</small></div></li>`);
   }
   return rows.length ? `<ul class="dl">${rows.join("")}</ul>` : `<p class="muted">Not available: only consoles Butcher IT owns report backups, batteries and drives.</p>`;
+}
+function lifeBlock(g) {
+  const l = lifecycle(g);
+  return l.length ? `<ul class="dl">${l.map(d => `<li>${dot("warn")}<div class="t"><b>${esc(d.name)}</b><small>${esc(d.model ? d.model + " · " : "")}${esc(d.why)}</small></div></li>`).join("")}</ul>
+    <p class="muted">Ubiquiti's list: <a href="https://help.ui.com/hc/en-us/articles/1500001268521" target="_blank" rel="noopener">Vintage and Legacy Products</a>.</p>`
+    : `<p class="muted">No end-of-life equipment found${g.consoles.some(c => c.owner) ? "" : " (only model names are visible on this console)"}.</p>`;
+}
+function wifiBlock(g) {
+  const x = wifiOf(g);
+  if (!x) return `<p class="muted">No Wi-Fi figures (Wi-Fi details are only visible on consoles Butcher IT owns).</p>`;
+  const sat = Object.fromEntries(((x.w || {}).aps || []).map(a => [a.name, a.satisfaction]));
+  const stats = x.w ? `<div class="stats"><div><b>${x.w.success != null ? Math.round(x.w.success) + "%" : "?"}</b><span>connection success (7 d)</span></div>
+    <div><b>${x.w.failed ?? "?"}</b><span>failed connections (7 d)</span></div><div><b>${x.aps.reduce((n, a) => n + (a.clients || 0), 0)}</b><span>devices on Wi-Fi now</span></div></div>` : "";
+  return stats + `<ul class="dl">${x.aps.map(a => { const s = a.satisfaction ?? sat[a.name], busy = Math.max(0, ...a.radios.map(r => r.use || 0));
+    return `<li>${dot(!a.online ? "down" : (s != null && s < 80) || busy >= 60 ? "warn" : "")}<div class="t"><b>${esc(a.name)}</b>
+    <small>${a.online ? a.clients + " devices" : "OFFLINE"}${s != null ? " · satisfaction " + s + "%" : ""}</small>
+    <small>${a.radios.map(r => `${esc(r.band)} ch ${esc(r.channel)}${r.use != null ? " · " + r.use + "% busy" : ""}`).join(" · ")}</small></div></li>`; }).join("")}</ul>
+    <small class="muted">Flagged: satisfaction under 80% or a channel 60%+ busy.</small>`;
+}
+function camBlock(g) {
+  if (!g.consoles.some(c => "protect" in (c.apps || {}))) return "";
+  const x = camGaps(g), h = g.consoles.map(c => (c.health || {}).recording).find(Boolean) || {};
+  if (!x.seen) return `<h4>Cameras & accessories (last 7 days)</h4><p class="muted">Not visible: only consoles Butcher IT owns report camera disconnects.</p>`;
+  return `<h4>Cameras & accessories (last 7 days)</h4>${h.retention_days ? `<p>About <b>${Math.round(h.retention_days)} days</b> of footage kept${h.used_pct != null ? ` · storage ${h.used_pct}% used` : ""}.</p>` : ""}
+    ${x.err ? `<p class="muted">Camera log unavailable.</p>` : x.rows.length ? `<ul class="dl">${x.rows.map(d => `<li>${dot(!d.expected && (d.disconnects >= 3 || d.poor >= 5) ? "warn" : "known")}<div class="t"><b>${esc(d.name)}</b>${d.expected ? ' <span class="muted">(expected)</span>' : ""}
+      <small>${d.disconnects ? d.disconnects + " disconnect" + (d.disconnects > 1 ? "s" : "") + " (" + dur(d.offline_s) + " offline)" : ""}${d.disconnects && d.poor ? " · " : ""}${d.poor ? d.poor + " poor-connection events (" + dur(d.poor_s) + " without full-quality recording)" : ""}${d.last ? " · last " + when(d.last) : ""}</small></div></li>`).join("")}</ul>`
+      : `<p class="muted">No disconnects or recording gaps.</p>`}`;
+}
+function secBlock(g) {
+  const s = secOf(g);
+  if (!s) return "";
+  return `<h4>Security (last 7 days)</h4><ul class="dl"><li>${dot(s.ips_enabled === false ? "warn" : s.flagged && !s.blocked ? "warn" : "")}<div class="t">
+    <b>Threat protection ${s.ips_enabled === false ? "OFF" : s.ips_enabled ? "on" : "?"}</b><small>${s.blocked || 0} threats blocked · ${s.flagged || 0} flagged only${s.threats != null ? " · " + s.threats + " in the console's summary" : ""}</small></div></li></ul>`;
+}
+function speedBlock(g) {
+  const t = speedOf(g);
+  if (!t.length) return "";
+  const W = 440, H = 70, max = Math.max(...t.map(x => x.down)) * 1.1, t0 = t[0].t, span = Math.max(t[t.length - 1].t - t0, 1);
+  const pts = k => t.map(x => `${((x.t - t0) / span * (W - 4) + 2).toFixed(1)},${(H - 3 - (x[k] || 0) / max * (H - 10)).toFixed(1)}`).join(" ");
+  const avg = k => Math.round(t.reduce((n, x) => n + (x[k] || 0), 0) / t.length);
+  return `<h4>Speed tests (last 14 days)</h4><svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Speed tests">
+    <polyline points="${pts("down")}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+    <polyline points="${pts("up")}" fill="none" stroke="var(--ok)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+    <small class="muted">Download (blue) and upload (green), ${t.length} tests · average ${avg("down")} / ${avg("up")} Mbps · latest ${when(t[t.length - 1].t)}: ${t[t.length - 1].down} / ${t[t.length - 1].up} Mbps</small>`;
+}
+function chgBlock(g) {
+  const cs = chgOf(g);
+  if (!cs.length) return "";
+  const si = cs.flatMap(c => c.signins), ch = cs.flatMap(c => c.changes).sort((a, b) => b.t - a.t);
+  return `<h4>Sign-ins & changes (last 7 days)</h4>${si.length ? `<ul class="dl">${si.map(s => `<li>${dot("known")}<div class="t"><b>${esc(s.who)}</b><small>${s.count} sign-in${s.count > 1 ? "s" : ""} (${esc(s.how.join(", "))}) · last ${when(s.last)}</small></div></li>`).join("")}</ul>` : `<p class="muted">No sign-ins.</p>`}
+    ${ch.length ? `<details><summary>${cs.reduce((n, c) => n + c.change_count, 0)} configuration change(s)</summary><ul class="dl">${ch.map(c => `<li><div class="t">${esc(c.what)}<small>${when(c.t)}</small></div></li>`).join("")}</ul></details>` : `<p class="muted">No configuration changes.</p>`}`;
+}
+function hbBlock(g) {
+  const hb = g.heartbeats || [];
+  return hb.length ? `<h4>External checks</h4><ul class="dl">${hb.map(h => `<li>${dot(hbBad(h) ? "down" : h.status === "up" ? "" : "known")}<div class="t"><b>${esc(h.label)}: ${esc(h.status)}</b><small>Healthchecks.io · checked ${h.checked ? when(h.checked) : "?"}${h.error ? " · couldn't reach it" : ""}</small></div></li>`).join("")}</ul>` : "";
 }
 function maintBlock(g) {
   const m = g.maintenance, s = esc(g.site);
@@ -379,6 +467,15 @@ function openPanel(kind, el) {
     body = (ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4><ul class="dl">${siteHealth(s).map(x => `<li>${dot(x.lvl === "bad" ? "down" : "warn")}<div class="t">${esc(x.t)}<small>${esc(x.console)}</small></div></li>`).join("")}</ul>`).join("")
       : `<p class="muted">Nothing to look at: backups are recent, batteries and recording drives are healthy.</p>`)
       + `<p class="muted">Checked on consoles Butcher IT owns: cloud backup older than 14 days, UPS on battery or low, recording drives unhealthy or older than about 4.5 years.</p>`;
+  } else if (kind === "lifecycle") {
+    const ws = data.sites.filter(s => lifecycle(s).length);
+    title = "End-of-life & blocked updates";
+    body = ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4>${lifeBlock(s)}`).join("") : `<p class="muted">No end-of-life equipment found.</p>`;
+  } else if (kind === "alerts") {
+    const a = data.alerts || {recent: [], channels: {}}, mark = r => r === "sent" ? "✓" : r.startsWith("failed") ? "✗ " + r.slice(8) : r;
+    title = `Alerts sent (${a.count7 || 0} in 7 days)`;
+    body = `<h4>Channels</h4><ul class="dl">${Object.entries(a.channels).map(([ch, c]) => `<li>${dot(c.failing ? "down" : "")}<div class="t"><b>${esc(ch)}</b><small>Last: ${c.last ? when(c.last.t) + " " + esc(mark(c.last.result)) : "?"}${c.last_ok ? " · last delivered " + when(c.last_ok) : " · nothing delivered in 30 days"}</small></div></li>`).join("") || `<li class="muted">No alerts in 30 days.</li>`}</ul>
+      <h4>Recent</h4><ul class="dl">${a.recent.map(r => `<li>${dot(Object.values(r.results).some(x => x.startsWith("failed")) ? "down" : r.severity === "critical" ? "warn" : "known")}<div class="t">${esc(r.title)}<small>${when(r.ts)} · ${Object.entries(r.results).map(([ch, x]) => esc(ch) + " " + esc(mark(x))).join(" · ") || "no channels"}</small></div></li>`).join("") || `<li class="muted">None.</li>`}</ul>`;
   } else if (kind === "maint") {
     const ms = data.sites.filter(s => s.maintenance);
     title = "Maintenance mode";
@@ -391,7 +488,11 @@ function openPanel(kind, el) {
       <h4>Devices (${g.devices_online}/${g.devices} online)</h4>${devList(allDevices([g]).map(d => ({...d, site: ""})))}
       <h4>Updates waiting</h4>${updList(g.consoles, g.site)}
       ${internetBlock(g) || `<h4>Internet</h4><p class="muted">No internet figures for this site.</p>`}
-      <h4>Backups & health</h4>${healthBlock(g)}
+      ${speedBlock(g)}
+      <h4>Wi-Fi</h4>${wifiBlock(g)}
+      ${camBlock(g)}${secBlock(g)}
+      <h4>Equipment lifecycle</h4>${lifeBlock(g)}
+      <h4>Backups & health</h4>${healthBlock(g)}${hbBlock(g)}${chgBlock(g)}
       <h4>Uptime</h4><div class="stats">${upl(g.uptime7, "7 days")}${upl(g.uptime30, "30 days")}${upl(g.uptime90, "90 days")}</div>
       <small class="muted">Measured by the monitor${u.measured_from ? " since " + when(u.measured_from) : ""}; periods before it started aren't counted.</small>
       <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${data.atera && g.client ? `

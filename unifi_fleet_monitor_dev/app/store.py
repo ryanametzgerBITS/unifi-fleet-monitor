@@ -33,6 +33,9 @@ CREATE INDEX IF NOT EXISTS actions_status ON actions(status);
 CREATE TABLE IF NOT EXISTS atera_tickets (condition_key TEXT PRIMARY KEY, ticket_id INTEGER, created REAL);
 CREATE TABLE IF NOT EXISTS isp_hourly (host_id TEXT, ts REAL, latency REAL, max_latency REAL, loss REAL,
   down_s REAL, PRIMARY KEY (host_id, ts));
+CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, severity TEXT, title TEXT,
+  results TEXT);
+CREATE INDEX IF NOT EXISTS alerts_ts ON alerts(ts);
 CREATE TABLE IF NOT EXISTS pings (ip TEXT PRIMARY KEY, ever_answered INTEGER, last_ok REAL, last_try REAL, fails INTEGER);
 """
 

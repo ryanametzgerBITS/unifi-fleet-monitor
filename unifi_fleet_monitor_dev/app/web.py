@@ -66,6 +66,25 @@ def _isp_view(rows: list[dict], now: float, incidents: list[dict]) -> dict:
             "d7": tot(7), "d30": tot(30), "monitor_drops7": len(net)}
 
 
+def _alert_view(rows: list[dict], now: float) -> dict:
+    """Alert history: the last 50, a 7-day count, and per channel the last result (to spot a channel that broke)."""
+    for r in rows:
+        try:
+            r["results"] = json.loads(r["results"] or "{}")
+        except ValueError:
+            r["results"] = {}
+    chan: dict = {}
+    for r in rows:   # newest first
+        for ch, res in r["results"].items():
+            c = chan.setdefault(ch, {"last": None, "last_ok": None, "failing": False})
+            if c["last"] is None:
+                c["last"] = {"t": r["ts"], "result": res}
+                c["failing"] = res.startswith("failed")
+            if res == "sent" and c["last_ok"] is None:
+                c["last_ok"] = r["ts"]
+    return {"recent": rows[:50], "count7": sum(1 for r in rows if r["ts"] >= now - 7 * 86400), "channels": chan}
+
+
 def _client_view(cview: dict, g: dict) -> dict | None:
     """The monthly report's grade and open items for this site, matched on console/site names."""
     names = [g["site"]] + [c["name"] for c in g["consoles"]]
@@ -165,6 +184,13 @@ class Status:
                 isp_rows = []
             meta = {r[0]: json.loads(r[1]) for r in db.execute(
                 "SELECT k, v FROM meta WHERE k IN ('maintenance', 'site_notes', 'client_view')")}
+            ipchg = {r[0].split(":", 1)[1]: json.loads(r[1]) for r in db.execute(
+                "SELECT k, v FROM meta WHERE k LIKE 'public_ip_changed:%'")}
+            try:
+                alerts = [dict(r) for r in db.execute("SELECT * FROM alerts WHERE ts >= ? ORDER BY ts DESC",
+                                                      (now - 30 * 86400,))]
+            except sqlite3.OperationalError:
+                alerts = []
             sched = []
             try:
                 for r in db.execute("SELECT id, host_id, console, title, target FROM actions WHERE kind='upgrade' "
@@ -202,8 +228,14 @@ class Status:
             g["scheduled"] = [s for s in sched if s["console"] in {c["name"] for c in g["consoles"]}]
             g["isp"] = _isp_view(isp_by_host.get(g["consoles"][0]["id"]) or [], now,
                                  [i for i in inc if site_of.get(i["console"]) == g["site"]])
+            hb_all = getattr(getattr(self.m, "extras", None), "heartbeats", []) or []
+            g["heartbeats"] = [h for h in hb_all if h["match"].casefold() in
+                               " ".join([g["site"]] + [c["name"] for c in g["consoles"]]).casefold()]
             for c in g["consoles"]:
                 c["health"] = self.m.health.get(c["id"]) or {}
+                c["extras"] = (getattr(getattr(self.m, "extras", None), "data", {}) or {}).get(c["id"]) or {}
+                ch = ipchg.get(c["id"])
+                c["ip_changed"] = ch if ch and ch.get("at", 0) >= now - 30 * 86400 else None
                 for d in c.get("offline") or []:
                     d["since"] = since.get(d.get("key"))
                 for d in c.get("devices_list") or []:
@@ -234,7 +266,11 @@ class Status:
                 "install_hour": int(self.m.o.get("install_hour", 2) or 0),
                 "maintenance": len(maint), "scheduled": len(sched),
                 "client_view_month": (cview or {}).get("month"),
-                "attention": sum(1 for g in groups if _needs_attention(g, now))}
+                "attention": sum(1 for g in groups if _needs_attention(g, now)),
+                "alerts": _alert_view(alerts, now),
+                "site_sensors": self.m.o.get("site_sensors") is not False,
+                "extras_at": max([x.get("at") or 0 for x in (getattr(getattr(self.m, "extras", None), "data", {})
+                                                              or {}).values()] or [0]) or None}
 
     def incidents(self, start: float, end: float) -> list[dict]:
         groups = self.groups()
