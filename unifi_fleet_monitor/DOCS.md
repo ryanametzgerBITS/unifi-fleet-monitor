@@ -46,7 +46,8 @@ counting as open. If it comes back later, it alerts again.
    (e.g. support@butcheritsolutions.com). Microsoft 365 needs SMTP AUTH allowed for that mailbox,
    or use another SMTP service (e.g. Brevo).
 5. **Text messages**: a Twilio account: `twilio_account_sid`, `twilio_auth_token`, `twilio_from`
-   (your Twilio number, +1...) and `sms_to` (+1...).
+   (your Twilio number, +1...) and `sms_to` (+1...). Texts are sent only for network outages and recoveries, start
+   with `sms_business_name` and end with "Reply STOP to opt out." One test text is sent when texting is first set up.
 6. **Dead man's switch**: create a check on healthchecks.io (period 5 min, grace 10 min, email to
    support@) and paste its ping URL into `healthchecks_url`. If the Mac mini, the home internet or
    this add-on stops, Healthchecks emails you.

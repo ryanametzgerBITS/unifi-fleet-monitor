@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.2 (2026-12-21)
+- Texts match the wording submitted for toll-free verification ("<Business> alert: ... Reply STOP to opt out."; new
+  option sms_business_name) and are sent only for network outages (console or site offline, main internet down) and
+  their recovery. Everything else goes to the other channels.
+- One test text when texting is first set up or its numbers change, instead of one at every restart.
+- Fixed: problem and "resolved" alerts were sent but missing from the alert history (database locked), and each one
+  held up the check for 10 seconds.
+
 ## 0.12.1 (2026-12-19)
 - No more false "main internet down" alerts when only Site Manager's uptime figure is low (it can read 0%
   for a while after the router restarts its internet service, e.g. when threat protection is turned on) while the

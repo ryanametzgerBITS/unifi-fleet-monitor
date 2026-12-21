@@ -1,5 +1,5 @@
 name: UniFi Fleet Monitor
-version: "0.12.1"
+version: "0.12.2"
 slug: unifi_fleet_monitor
 description: Always-on, read-only monitor for Butcher IT's UniFi client sites, with alerts.
 url: https://github.com/ryanametzgerBITS/unifi-fleet-monitor
@@ -37,6 +37,7 @@ options:
   twilio_auth_token: ""
   twilio_from: ""
   sms_to: []
+  sms_business_name: "Butcher IT Solutions"
   critical_channels:
     - push
     - teams
@@ -86,6 +87,7 @@ schema:
   twilio_from: str?
   sms_to:
     - str
+  sms_business_name: str?
   critical_channels:
     - list(push|teams|email|sms)
   warning_channels:

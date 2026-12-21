@@ -74,8 +74,13 @@ class Alerter:
         return [c for c in ("push", "teams", "email") if c in (self.o.get("warning_channels") or [])]
 
     def send(self, severity: str, title: str, body: str, channels: list[str] | None = None,
-             actions: list | None = None) -> None:
+             actions: list | None = None, sms: str | None = None) -> dict:
+        """sms: the short text-message version. Texts are only for network outages and recoveries (what the
+        recipients consented to and the toll-free number is verified for), so without it no text is sent."""
         channels = self.channels_for(severity) if channels is None else channels
+        if sms is None:
+            channels = [c for c in channels if c != "sms"]
+        self._sms_body = sms
         head = f"{ICON.get(severity, '')} {title}".strip()
         self._actions = actions or []
         if self._actions:
@@ -86,7 +91,8 @@ class Alerter:
         if self.dry:
             log.info("[dry run] %s -> %s: %s | %s", severity, ",".join(channels) or "-", head, body)
             results = {ch: "dry run" for ch in channels}
-            return self._record(severity, title, results)
+            self._record(severity, title, results)
+            return results
         for ch in channels:
             try:
                 r = getattr(self, f"_{ch}")(severity, head, body)
@@ -102,6 +108,7 @@ class Alerter:
                 log.warning("%s alert failed: %s", ch, type(e).__name__ + ": " + str(e)[:200])
                 results[ch] = f"failed: {type(e).__name__}"
         self._record(severity, title, results)
+        return results
 
     def _record(self, severity: str, title: str, results: dict) -> None:
         if self.record:
@@ -166,13 +173,24 @@ class Alerter:
                 s.login((self.o["smtp_username"] or "").strip(), (self.o.get("smtp_password") or "").strip())
             s.send_message(msg)
 
+    def sms_text(self, msg: str) -> str:
+        """"<Business> alert: <message> Reply STOP to opt out.", the wording submitted for verification."""
+        who = (self.o.get("sms_business_name") or "").strip()
+        msg = " ".join(msg.split())
+        if len(msg) > 400:
+            msg = msg[:397] + "..."
+        return f"{who + ' alert' if who else 'Network alert'}: {msg} Reply STOP to opt out."
+
+    def sms_ready(self) -> bool:
+        return all(self.o.get(k) for k in ("twilio_account_sid", "twilio_auth_token", "twilio_from", "sms_to"))
+
     def _sms(self, severity: str, head: str, body: str) -> None:
         sid, token, frm = self.o.get("twilio_account_sid"), self.o.get("twilio_auth_token"), self.o.get("twilio_from")
         to = self.o.get("sms_to") or []
         if not (sid and token and frm and to):
             return False
         auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
-        text = (head + "\n" + body)[:600]
+        text = self.sms_text(self._sms_body or "")
         for n in to:
             _post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
                   urllib.parse.urlencode({"From": frm, "To": n, "Body": text}).encode(),

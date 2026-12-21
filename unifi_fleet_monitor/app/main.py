@@ -8,10 +8,12 @@ kept in the incident history. Read-only towards UniFi.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from web import serve  # noqa: E402
 import actions  # noqa: E402
 
 log = logging.getLogger("monitor")
+TEXT_CHECKS = ("console_offline", "primary_wan_down")   # the only problems that go out as text messages
 
 
 def fmt_dur(s: float) -> str:
@@ -60,6 +63,7 @@ class Monitor:
         self.last_check: float | None = None
         self.started = time.time()
         self.db_path = data_dir / "monitor.db"
+        self._thread = threading.get_ident()   # the thread that owns self.store
         self.api_fail = 0
         self.baseline = not self.store.get_meta("initialized", False)
 
@@ -67,14 +71,18 @@ class Monitor:
     def _record_alert(self, severity: str, title: str, results: dict) -> None:
         """Alert history (any thread: alerts are also sent from the phone-approval listener)."""
         import sqlite3
-        db = sqlite3.connect(str(self.db_path), timeout=10)
+        # Alerts from the main loop go out in the middle of its own transaction, so they must use its connection:
+        # a second one would wait for the lock and fail.
+        own = threading.get_ident() == self._thread
+        db = self.store.db if own else sqlite3.connect(str(self.db_path), timeout=10)
         try:
             with db:
                 db.execute("INSERT INTO alerts (ts, severity, title, results) VALUES (?,?,?,?)",
                            (time.time(), severity, title[:300], json.dumps(results)))
                 db.execute("DELETE FROM alerts WHERE ts < ?", (time.time() - 90 * 86400,))
         finally:
-            db.close()
+            if not own:
+                db.close()
 
     def site_sensors(self, now: float) -> None:
         """One Home Assistant sensor per site: ok / problem / down / maintenance, for HA dashboards and
@@ -135,7 +143,9 @@ class Monitor:
                     except Exception:  # noqa: BLE001
                         log.exception("proposing actions failed")
                     self.alerter.send(c.severity, c.title, f"{c.detail}\nFirst seen {local(row['first_seen'])}.",
-                                      actions=props)
+                                      actions=props,
+                                      sms=f"{c.title}. First seen {local(row['first_seen'])}."
+                                      if c.check in TEXT_CHECKS else None)
         for row in self.store.conditions():
             if row["key"] in seen or row["family"] not in families_ok:
                 continue
@@ -146,7 +156,9 @@ class Monitor:
                 self.alerter.send("resolved", f"Resolved: {row['title']}",
                                   f"Back to normal at {local(now)}; lasted about {fmt_dur(now - row['first_seen'])} "
                                   f"(from {local(row['first_seen'])}).",
-                                  channels=self.alerter.channels_for(row["severity"]))
+                                  channels=self.alerter.channels_for(row["severity"]),
+                                  sms=f"Resolved: {row['title']}. Back to normal at {local(now)}."
+                                  if row["check_name"] in TEXT_CHECKS else None)
             actions.expire_for(self.store, row["key"])
             try:
                 actions.on_resolved(self, row, now)
@@ -283,6 +295,20 @@ class Monitor:
                           "\n".join(f"- {r['title']} (since {local(r['first_seen'])})" for r in rows)
                           + "\nAcknowledge them on the UniFi Fleet Status page once you've seen them.")
 
+    def test_text(self) -> None:
+        """One test text when texting is first set up (or its numbers change), not at every restart."""
+        a = self.alerter
+        if self.baseline or self.o.get("dry_run") or not a.sms_ready() or \
+                "sms" not in a.channels_for("critical") + a.channels_for("warning"):
+            return
+        sig = hashlib.sha256(json.dumps([self.o["twilio_from"], self.o["sms_to"]]).encode()).hexdigest()[:16]
+        if self.store.get_meta("sms_tested") == sig:
+            return
+        if a.send("info", "Test text", "Texting is set up.", channels=["sms"],
+                  sms="Test message, network outage alerts by text are set up.").get("sms") == "sent":
+            self.store.set_meta("sms_tested", sig)
+            self.store.commit()
+
     def update_sensor(self, now: float) -> None:
         rows = [r for r in self.store.conditions() if r["alerted"]]
         self.alerter.ha_sensor(sum(1 for r in rows if not r["acked_at"]), {
@@ -321,6 +347,7 @@ class Monitor:
                               "Alerts are on. This message confirms this channel works.",
                               channels=sorted(set(self.alerter.channels_for("critical"))
                                               | set(self.alerter.channels_for("warning"))))
+        self.test_text()
         while True:
             now = time.time()
             if now >= next_fast:
