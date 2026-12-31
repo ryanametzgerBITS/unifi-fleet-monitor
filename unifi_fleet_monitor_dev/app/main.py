@@ -375,6 +375,7 @@ class Monitor:
         deep_s = int(self.o.get("deep_poll_minutes") or 5) * 60
         next_fast = next_deep = 0.0
         next_isp = time.time() + 30
+        next_tickets = 0.0
         cycles = 0
         if not self.baseline:
             self.promote_legacy()
@@ -405,6 +406,12 @@ class Monitor:
                     log.exception("deep checks failed")
                 next_deep = now + deep_s
             self.extras.maybe_run(now)
+            if now >= next_tickets:
+                try:
+                    actions.refresh_tickets(self, now)
+                except Exception:  # noqa: BLE001
+                    log.exception("reading ticket states failed")
+                next_tickets = now + 600
             if now >= next_isp and self.summary:
                 try:
                     self.isp_hourly()

@@ -204,6 +204,19 @@ class Atera:
             body["TechnicianCommentDetails"]["TechnicianEmail"] = tech
         self._req("POST", f"/tickets/{ticket_id}/comments", body)
 
+    def ticket(self, ticket_id: int) -> dict | None:
+        """Read one ticket's current state (read-only); None if it's no longer in Atera."""
+        try:
+            r = self._req("GET", f"/tickets/{ticket_id}")
+        except AteraError as e:
+            if "HTTP 404" in str(e):
+                return None
+            raise
+        if not isinstance(r, dict) or not r.get("TicketStatus"):
+            raise AteraError(f"ticket {ticket_id}: unexpected answer")
+        return {"status": str(r["TicketStatus"]), "title": r.get("TicketTitle"), "priority": r.get("TicketPriority"),
+                "technician": r.get("TechnicianFullName")}
+
     def close(self, ticket_id: int) -> None:
         self._req("PUT", f"/tickets/{ticket_id}", {"TicketStatus": "Closed"})
 

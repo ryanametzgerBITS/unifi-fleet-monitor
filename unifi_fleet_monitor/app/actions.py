@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import time
 
@@ -548,6 +549,62 @@ def on_resolved(m, row, now: float) -> None:
             log.warning("Atera %s on ticket %s failed: %s", step, t["ticket_id"], e)
     m.store.db.execute("DELETE FROM atera_tickets WHERE condition_key=?", (row["key"],))
     log.info("Atera ticket %s: %s", t["ticket_id"], ", ".join(done) or "nothing done (errors above)")
+
+
+TICKET_DAYS = 180           # how far back tickets are listed
+TICKET_CLOSED = ("closed", "resolved", "deleted")
+
+
+def tickets(rows, state: dict) -> list[dict]:
+    """The tickets the monitor created (not the test ones), newest first, with the state last read from Atera.
+    rows: finished atera_new / atera_ticket actions; state: the "atera_state" meta, by ticket number."""
+    out = []
+    for r in rows:
+        m = re.search(r"Atera ticket #(\d+) created", r["result"] or "")
+        if not m:
+            continue
+        s = (state or {}).get(m[1]) or {}
+        # Atera's own title without the "[site] " the monitor puts in front
+        title = re.sub(r"^\[[^\]]*\]\s*", "", s.get("title") or "") or r["title"].removeprefix("Create ticket: ")
+        out.append({"id": int(m[1]), "console": r["console"], "kind": "work" if r["kind"] == "atera_new" else "outage",
+                    "title": title, "created": r["finished"] or r["created"], "status": s.get("status"),
+                    "priority": s.get("priority"), "technician": s.get("technician"), "checked": s.get("checked"),
+                    "closed_seen": s.get("closed_seen"),
+                    "open": str(s.get("status") or "").casefold() not in TICKET_CLOSED})
+    return sorted(out, key=lambda t: -t["id"])
+
+
+TICKET_SQL = ("SELECT id, kind, console, title, detail, created, finished, result, condition_key FROM actions WHERE "
+              "kind IN ('atera_new', 'atera_ticket') AND status='done' AND created >= ?")
+
+
+def refresh_tickets(m, now: float) -> None:
+    """Read the state of the monitor's tickets from Atera: open ones every time, closed ones every 6 hours (in case
+    one is reopened). Read-only. Stops at the first connection problem and keeps what it knew."""
+    key = (m.o.get("atera_api_key") or "").strip()
+    if not key:
+        return
+    from atera import Atera, AteraError
+    state = m.store.get_meta("atera_state", {}) or {}
+    todo = [t for t in tickets(m.store.db.execute(TICKET_SQL, (now - TICKET_DAYS * 86400,)).fetchall(), state)
+            if t["open"] or now - (t["checked"] or 0) > 6 * 3600]
+    if not todo:
+        return
+    at, changed = Atera(key, m.o), False
+    for t in todo[:50]:
+        try:
+            s = at.ticket(t["id"]) or {"status": "Deleted"}
+        except AteraError as e:
+            log.warning("Couldn't read ticket %s from Atera: %s", t["id"], str(e)[:200])
+            break
+        s["checked"] = now
+        s["title"] = s.get("title") or (state.get(str(t["id"])) or {}).get("title")
+        if s["status"].casefold() in TICKET_CLOSED:
+            s["closed_seen"] = t["closed_seen"] or now
+        state[str(t["id"])] = s
+        changed = True
+    if changed:
+        m.store.set_meta("atera_state", state)
 
 
 def propose_ticket(store, hid: str, console: str, title: str, detail: str, priority: str = "Medium",

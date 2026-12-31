@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0 (2026-12-31)
+- Atera tickets on the page: the ones the monitor created, with their current status, priority and technician, each
+  linked to Atera. Shown as a section and a tile at the top, a chip on the site's card and a list in its panel.
+- Statuses are read from Atera about every 10 minutes (read-only). Closed tickets stay listed for 30 days.
+
 ## 0.14.0 (2026-12-31)
 - Status for each console: Production (the default), Staging, Development or Non-production. Set it in the site panel.
   Only Production alerts, turns a site red or counts in the totals; the others stay visible with their status.

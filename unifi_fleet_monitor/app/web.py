@@ -19,7 +19,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from actions import STAGES, is_client, staged_key
+from actions import STAGES, TICKET_DAYS, TICKET_SQL, is_client, staged_key, tickets as ticket_list
 
 log = logging.getLogger("web")
 ALLOWED = {"172.30.32.2", "127.0.0.1", "::1"}
@@ -187,6 +187,10 @@ class Status:
                                                     " WHERE created >= ? ORDER BY id DESC", (now - 7 * 86400,))]
             except sqlite3.OperationalError:
                 acts = []
+            try:
+                trows = [dict(r) for r in db.execute(TICKET_SQL, (now - TICKET_DAYS * 86400,))]
+            except sqlite3.OperationalError:
+                trows = []
             up = self.uptime(db, groups, now - 7 * 86400, now)
             up30 = self.uptime(db, groups, now - 30 * 86400, now)
             up90 = self.uptime(db, groups, now - 90 * 86400, now)
@@ -201,7 +205,7 @@ class Status:
             except sqlite3.OperationalError:
                 isp_rows = []
             meta = {r[0]: json.loads(r[1]) for r in db.execute(
-                "SELECT k, v FROM meta WHERE k IN ('maintenance', 'site_notes', 'client_view')")}
+                "SELECT k, v FROM meta WHERE k IN ('maintenance', 'site_notes', 'client_view', 'atera_state')")}
             ipchg = {r[0].split(":", 1)[1]: json.loads(r[1]) for r in db.execute(
                 "SELECT k, v FROM meta WHERE k LIKE 'public_ip_changed:%'")}
             try:
@@ -228,6 +232,10 @@ class Status:
             isp_by_host.setdefault(r["host_id"], []).append(r)
         site_of = {c["name"]: g["site"] for g in groups for c in g["consoles"]}
         staged = {c["id"] for g in groups for c in g["consoles"] if c["stage"]}
+        tix = [t for t in ticket_list(trows, meta.get("atera_state") or {})
+               if t["open"] or now - (t["closed_seen"] or now) < 30 * 86400]
+        for t in tix:
+            t["site"] = site_of.get(t["console"], t["console"])
         conds = [c for c in conds if not staged_key(staged, c["key"])]   # not in production: not a problem
         for g in groups:
             live = [c for c in g["consoles"] if not c["stage"]]
@@ -248,6 +256,7 @@ class Status:
             g["uptime30"], g["uptime90"] = up30.get(g["site"]), up90.get(g["site"])
             g["maintenance"] = maint.get(g["site"])
             g["note"] = notes.get(g["site"]) or ""
+            g["tickets"] = sum(1 for t in tix if t["open"] and t["site"] == g["site"])
             g["ticket_console"] = next((c["name"] for c in g["consoles"] if is_client(self.m.o, c["name"])), None)
             g["client_view"] = _client_view(cview, g)
             g["scheduled"] = [s for s in sched if s["console"] in {c["name"] for c in g["consoles"]}]
@@ -288,6 +297,7 @@ class Status:
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
                 "atera": bool((self.m.o.get("atera_api_key") or "").strip()),
+                "tickets": tix,
                 "ticket_requests": [a for a in acts if a["kind"] == "atera_new" and a["status"] == "proposed"
                                     and (a["expires"] or 0) > now],
                 "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],

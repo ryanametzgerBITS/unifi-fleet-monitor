@@ -69,6 +69,7 @@ details summary{cursor:pointer;color:var(--accent);margin:10px 0}
 .row.prop{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
 .chip.stage{background:color-mix(in srgb,var(--known) 30%,var(--card))}
 .stg{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}.stg label{flex:1 1 200px}.stg select{padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit}
+.row a{color:var(--accent)}
 .chip.maint{background:color-mix(in srgb,var(--accent) 22%,var(--card))}
 .chip.grade{background:color-mix(in srgb,var(--ok) 16%,var(--card))}
 .devbadge{background:#7a5af8;color:#fff;border-radius:6px;padding:1px 8px;font-size:12px;vertical-align:middle;margin-left:6px}
@@ -99,6 +100,7 @@ button.mini{border:1px solid var(--line);background:transparent;color:var(--acce
   <div class="hero" id="hero"></div>
   <h2>Problems right now</h2><div id="problems"></div>
   <div id="treqs" hidden><h2>Ticket requests</h2><div class="list" id="treq"></div></div>
+  <div id="tix" hidden><h2>Atera tickets</h2><div id="tixl"></div></div>
   <h2>Sites</h2><div id="sites"></div>
   <h2>Last 7 days</h2><div class="wrap" id="incidents"></div>
   <h2>Acknowledged (still open)</h2><div id="known"></div>
@@ -140,6 +142,13 @@ function healthItems(c) {
     else if ((d.hours || 0) > 40000) out.push({lvl: "warn", t: `Drive ${d.slot} is ${(d.hours / 8760).toFixed(1)} years old`});
   }
   return out;
+}
+const tixUrl = id => `https://app.atera.com/new/ticket/${encodeURIComponent(id)}`;
+function tixList(items, site, none) {
+  return items.length ? `<div class="list">${items.map(t => `<div class="row"><span class="dot ${t.open ? "known" : ""}"></span>
+    <div class="t"><b><a href="${tixUrl(t.id)}" target="_blank" rel="noopener">#${esc(t.id)}</a> ${esc(t.title)}</b>
+    <small>${site ? esc(t.site) + " · " : ""}${t.kind === "outage" ? "outage" : "planned work"}${t.priority ? " · " + esc(t.priority) + " priority" : ""} · created ${when(t.created)}${t.technician ? " · " + esc(t.technician) : ""}</small></div>
+    <span class="chip">${t.status ? esc(t.status) : "Status not read yet"}</span></div>`).join("")}</div>` : none ? `<p class="muted">${none}</p>` : "";
 }
 const live = g => g.consoles.filter(c => !c.stage);
 const stageName = s => (data.stages || {})[s] || s;
@@ -205,6 +214,7 @@ function render() {
       data.sites.some(g => lifecycle(g).length) ? " warnt" : ""],
       [`${(data.alerts || {}).count7 || 0}`, Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? "alerts (7 d) · a channel is failing" : "alerts sent (7 d)", "alerts",
        Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? " bad" : ""]])
+    .concat((data.tickets || []).length ? [[`${data.tickets.filter(t => t.open).length}`, "open tickets", "tickets", ""]] : [])
     .concat(data.maintenance ? [[`${data.maintenance}`, "in maintenance", "maint", " mt"]] : [])
     .map(([b, s, k, cls]) => `<button class="tile click${cls}" data-open="${k}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const fl = [["all", "All sites"], ["attention", `Needs attention (${data.sites.filter(attention).length})`],
@@ -224,6 +234,9 @@ function render() {
     <div class="t"><b>${esc(a.title)}</b><small>${esc(a.console)} · requested ${when(a.created)}</small><small class="pre">${esc(a.detail)}</small></div>
     <button class="btn" data-approve="${a.id}" data-title="${esc(a.title)} (${esc(a.console)}). You're the contact; the customer isn't emailed.">Approve</button>
     <button class="btn ghost" data-dismiss="${a.id}">Dismiss</button></div>`).join("");
+  const tk = data.tickets || [], tkO = tk.filter(t => t.open), tkC = tk.filter(t => !t.open);
+  $("tix").hidden = !tk.length;
+  $("tixl").innerHTML = tixList(tkO, true, "No open tickets.") + (tkC.length ? `<details><summary>Closed in the last 30 days (${tkC.length})</summary>${tixList(tkC, true)}</details>` : "");
   $("known").innerHTML = data.known.length ? `<div class="list">${data.known.map(c => `<div class="row"><span class="dot known"></span>
     <div class="t">${esc(c.title)}<small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)} · acknowledged ${when(c.acked_at)}.
     Still open: you'll get a message when it's resolved.</small></div>
@@ -247,6 +260,7 @@ function render() {
       g.updates ? `<button class="chip click upd" data-open="site-updates" data-i="${si}">⬆ ${g.updates} update${g.updates > 1 ? "s" : ""}${g.scheduled.length ? " · " + g.scheduled.length + " scheduled" : ""} ›</button>` : "",
       g.isp && g.isp.d7.outage_hours ? `<button class="chip click warn" data-open="site-internet" data-i="${si}">${g.isp.d7.outage_hours} h with drops (7 d) ›</button>` : "",
       siteHealth(g).length ? `<button class="chip click warn" data-open="site" data-i="${si}">♥ ${siteHealth(g).length} health ›</button>` : "",
+      g.tickets ? `<button class="chip click" data-open="site" data-i="${si}">🎫 ${g.tickets} ticket${g.tickets > 1 ? "s" : ""} ›</button>` : "",
       g.maintenance ? `<button class="chip click maint" data-open="site" data-i="${si}">🔧 Maintenance until ${new Date(g.maintenance.until * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})} ›</button>` : "",
       lifecycle(g).length ? `<button class="chip click warn" data-open="site" data-i="${si}">⌛ ${lifecycle(g).length} end-of-life ›</button>` : "",
       (() => { const w = wifiOf(g); return w && w.w && w.w.success != null && w.w.success < 90 ? `<button class="chip click warn" data-open="site" data-i="${si}">Wi-Fi ${Math.round(w.w.success)}% connects ›</button>` : ""; })(),
@@ -443,6 +457,11 @@ function openPanel(kind, el) {
       ? `<h4>Clients (${data.sites.filter(g => g.client).length})</h4>${list(data.sites.filter(g => g.client))}
          <h4>Other monitored sites (${data.sites.filter(g => !g.client).length})</h4>${list(data.sites.filter(g => !g.client))}`
       : list(data.sites);
+  } else if (kind === "tickets") {
+    const o = data.tickets.filter(t => t.open), c = data.tickets.filter(t => !t.open);
+    title = `Atera tickets: ${o.length} open`;
+    body = `<p class="muted">Tickets the monitor created. Their status is read from Atera about every 10 minutes; work on them and close them in Atera.</p>
+      <h4>Open</h4>${tixList(o, true, "None.")}<h4>Closed in the last 30 days</h4>${tixList(c, true, "None.")}`;
   } else if (kind === "incidents") {
     title = `Incidents, last 7 days (${data.incidents.length})`;
     body = incList(data.incidents);
@@ -516,7 +535,8 @@ function openPanel(kind, el) {
       <h4>Backups & health</h4>${healthBlock(g)}${hbBlock(g)}${chgBlock(g)}
       <h4>Uptime</h4><div class="stats">${upl(g.uptime7, "7 days")}${upl(g.uptime30, "30 days")}${upl(g.uptime90, "90 days")}</div>
       <small class="muted">Measured by the monitor${u.measured_from ? " since " + when(u.measured_from) : ""}; periods before it started aren't counted.</small>
-      <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${data.atera && g.client ? `
+      <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${(data.tickets || []).some(t => t.site === g.site) ? `
+      <h4>Atera tickets</h4>${tixList(data.tickets.filter(t => t.site === g.site), false)}` : ""}${data.atera && g.client ? `
       <h4>New Atera ticket</h4><p class="muted">For planned work at this site. You're the contact, so the customer isn't emailed. It stays open until you close it.</p>
       <input id="tkt" maxlength="150" aria-label="Ticket title" placeholder="Title">
       <textarea id="tkd" maxlength="8000" aria-label="Ticket description" placeholder="What needs to be done"></textarea>

@@ -159,6 +159,8 @@ Problems that were already open before the update stay as they are, and a device
   14 days or none on record), UPS battery and runtime, recording drives (health, bad sectors, age; flagged past
   about 40,000 hours).
 - **Atera links.** A problem that opened an Atera ticket links to it.
+- **Atera tickets.** Lists the tickets the monitor created (outages and planned work, not the test ones) with the
+  status read from Atera every 10 minutes. Tickets made elsewhere in Atera aren't shown.
 - **Client view.** Each client site's grade from the monthly report (with the trend) and open recommendations,
   on the card and in the panel. Sent from the Mac after the monthly reports with
   `python3 push_dashboard.py` (to the data port; only grades, counts and site names).
