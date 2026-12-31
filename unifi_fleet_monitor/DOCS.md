@@ -172,6 +172,11 @@ that client, add yourself as a contact there with a plus-tag of your address, e.
 (no alias or mailbox needed: Microsoft 365 and Gmail deliver plus-addresses to your normal inbox). The monitor
 treats any `+tag` of `atera_contact_email` as you.
 
+**General tickets** (planned work, not an outage): open a client site's panel and fill in **New Atera ticket**, or
+approve one under **Ticket requests** (requests can come from the reports Mac through the data port, and are also sent
+to your phone with an Approve button). They follow the same contact rule, are filed as a Request with the priority you
+pick, and stay open until you close them in Atera. A request waits 7 days for approval.
+
 New tickets get a Product Family (`atera_product_family`) and Product (`atera_product`); Atera's web page needs
 both before a ticket can be closed there. Atera wants each option's ID, so enter `Name|ID`, e.g.
 `Service Requests|<option id>`. Leave a setting empty to skip it.

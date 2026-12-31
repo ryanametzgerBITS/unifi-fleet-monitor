@@ -19,6 +19,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from actions import is_client
+
 log = logging.getLogger("web")
 ALLOWED = {"172.30.32.2", "127.0.0.1", "::1"}
 
@@ -224,6 +226,7 @@ class Status:
             g["uptime30"], g["uptime90"] = up30.get(g["site"]), up90.get(g["site"])
             g["maintenance"] = maint.get(g["site"])
             g["note"] = notes.get(g["site"]) or ""
+            g["ticket_console"] = next((c["name"] for c in g["consoles"] if is_client(self.m.o, c["name"])), None)
             g["client_view"] = _client_view(cview, g)
             g["scheduled"] = [s for s in sched if s["console"] in {c["name"] for c in g["consoles"]}]
             g["isp"] = _isp_view(isp_by_host.get(g["consoles"][0]["id"]) or [], now,
@@ -261,6 +264,8 @@ class Status:
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
                 "atera": bool((self.m.o.get("atera_api_key") or "").strip()),
+                "ticket_requests": [a for a in acts if a["kind"] == "atera_new" and a["status"] == "proposed"
+                                    and (a["expires"] or 0) > now],
                 "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],
                 "dry_run": bool(self.m.o.get("dry_run")), "dev": bool(self.m.o.get("_dev")),
                 "install_hour": int(self.m.o.get("install_hour", 2) or 0),
@@ -340,9 +345,9 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
-            if token:   # data port: only the monthly report run may push the client view
+            if token:   # data port: the report run may push the client view and REQUEST tickets (never approve)
                 sent = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-                if not path.endswith("/api/client_view") or not hmac.compare_digest(sent.encode(), token.encode()):
+                if not path.endswith(("/api/client_view", "/api/ticket_request")) or not hmac.compare_digest(sent.encode(), token.encode()):
                     return self._send(403, b"forbidden", "text/plain")
             elif self.client_address[0] not in ALLOWED:
                 return self._send(403, b"forbidden", "text/plain")
@@ -361,6 +366,33 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                 log.info("Client view updated: %d sites for %s", len(body.get("sites") or []), body.get("month"))
                 return self._send(200, b'{"ok": true}', "application/json")
             groups = {g["site"]: g for g in status.groups()}
+            if path.endswith("/api/ticket_request") or path.endswith("/api/action/ticket"):
+                import actions
+                def key(v):   # "Acme - Main St" and "Acme-Main St" are the same name
+                    return "".join(ch for ch in str(v or "").casefold() if ch.isalnum())
+
+                want = key(body.get("site"))
+                # by console name, never by site group: a console from elsewhere can share a client's internet
+                # address for a while, and its name must not file a ticket under that client
+                hits = [(g, c) for g in groups.values() for c in g["consoles"]
+                        if want and want in key(c["name"]) and actions.is_client(monitor.o, c["name"])]
+                hits = [h for h in hits if want == key(h[1]["name"])] or hits
+                if len({g["site"] for g, _ in hits}) != 1:
+                    return self._send(404, json.dumps({"ok": False, "why": "no single client site matches"}).encode(),
+                                      "application/json")
+                if not (monitor.o.get("atera_api_key") or "").strip():
+                    return self._send(409, b'{"ok": false, "why": "Atera is not set up"}', "application/json")
+                con = hits[0][1]
+                from store import Store
+                st = Store(monitor.db_path)
+                a, why = actions.propose_ticket(st, con["id"], con["name"], body.get("title"), body.get("detail"),
+                                                body.get("priority") or "Medium", notify=bool(token))
+                st.db.close()
+                ok = a is not None
+                if ok and not token:   # typed and confirmed on the status page: that click is the approval
+                    ok, why = actions.decide(monitor.db_path, a["id"], True, "status page")
+                return self._send(200 if ok else 409, json.dumps({"ok": ok, "why": why, "id": (a or {}).get("id"),
+                                                                  "console": con["name"]}).encode(), "application/json")
             if path.endswith("/api/maintenance"):
                 site = body.get("site")
                 if site not in groups:

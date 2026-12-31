@@ -8,6 +8,7 @@ Allow-list:
   upgrade     install a waiting firmware update on one Network-managed device (switch, AP, bridge...)
   isp_ticket  email Ryan a ready-to-send provider ticket with exact times and numbers (no change in UniFi)
   atera_ticket  open an Atera ticket for a critical problem at a client site (closed automatically when it clears)
+  atera_new     open a general Atera ticket for a client site (planned work); stays open until Ryan closes it
   atera_test    one test ticket (create, comment, close) to verify the Atera connection
 
 Safety: owned consoles only; the proposal must still be valid (its problem still open, the switch still up);
@@ -28,6 +29,9 @@ RATE_LIMIT_S = 30 * 60
 UPGRADE_TIMEOUT_S = 30 * 60
 UPDATE_QUIET_S = 10 * 60   # keep offline alerts quiet this long after an approved update finishes
 PROPOSAL_TTL_S = 6 * 3600
+TICKET_TTL_S = 7 * 86400          # a requested general ticket waits this long for approval
+TICKET_REPEAT_S = 30 * 86400      # the same title for the same console isn't requested twice within this time
+TICKET_PRIORITIES = ("Low", "Medium", "High")
 
 
 # ------------------------------------------------------------------ remembering which port powers what
@@ -293,6 +297,10 @@ def decide(db_path, action_id: int, approve: bool, via: str) -> tuple[bool, str]
 
 def run_pending(m) -> None:
     store, now = m.store, time.time()
+    try:
+        notify_tickets(m)
+    except Exception:  # noqa: BLE001
+        log.exception("sending ticket requests failed")
     for r in store.db.execute("SELECT * FROM actions WHERE status IN ('approved','running') ORDER BY id").fetchall():
         try:
             if r["status"] == "approved":
@@ -325,7 +333,7 @@ def _host(m, hid):
 
 def _start(m, r, now: float) -> None:
     t = json.loads(r["target"] or "{}")
-    if r["kind"] in ("atera_ticket", "atera_test"):
+    if r["kind"] in ("atera_ticket", "atera_new", "atera_test"):
         return _atera(m, r, t)
     host = _host(m, r["host_id"])
     if not host or not host.get("owner"):
@@ -469,6 +477,19 @@ def _atera(m, r, t: dict) -> None:
                 steps.append(f"closing FAILED ({e})")
             ok = all("FAILED" not in x for x in steps)
             return _finish(m, r, ok, "Atera test: " + ", ".join(steps) + ".")
+        if r["kind"] == "atera_new":
+            site = t.get("console") or ""
+            if not is_client(m.o, site):
+                return _finish(m, r, False, "Refused: not a client site.")
+            cust = at.customer_for(site) or at.own_customer()
+            if not cust:
+                return _finish(m, r, False, f"No Atera customer matches {site}; add it to atera_customers.")
+            tid = at.create_ticket(cust, t["title"], f"{t['detail']}\n\nRequested {local(r['created'])}. Created by the "
+                                   f"UniFi Fleet Monitor (approved via {r['approved_via']}).", site_down=False, site=site,
+                                   general=t.get("priority") or "Medium")
+            fields = at.set_fields(tid)
+            return _finish(m, r, True, f"Atera ticket #{tid} created under {at.filed_under}"
+                                       + (f" ({fields})" if fields else "") + ". It stays open until you close it.")
         cond = m.store.condition(r["condition_key"]) if r["condition_key"] else None
         if not cond:
             return _finish(m, r, True, "Not needed any more: the problem cleared before the ticket was created.")
@@ -507,6 +528,46 @@ def on_resolved(m, row, now: float) -> None:
             log.warning("Atera %s on ticket %s failed: %s", step, t["ticket_id"], e)
     m.store.db.execute("DELETE FROM atera_tickets WHERE condition_key=?", (row["key"],))
     log.info("Atera ticket %s: %s", t["ticket_id"], ", ".join(done) or "nothing done (errors above)")
+
+
+def propose_ticket(store, hid: str, console: str, title: str, detail: str, priority: str = "Medium",
+                   notify: bool = False) -> tuple[dict | None, str]:
+    """Request a general ticket. It's only a proposal: nothing reaches Atera until Ryan approves it.
+    notify: also send it to the phone with an Approve button (requests that didn't start on the status page)."""
+    title, detail = " ".join(str(title or "").split())[:150], str(detail or "").strip()[:8000]
+    if not title or not detail:
+        return None, "a title and a description are needed"
+    if priority not in TICKET_PRIORITIES:
+        return None, "priority must be Low, Medium or High"
+    now = time.time()
+    for r in store.db.execute("SELECT id, status, target, result, created, expires FROM actions WHERE kind='atera_new' "
+                              "AND console=? AND status IN ('proposed','approved','running','done')", (console,)).fetchall():
+        if json.loads(r["target"] or "{}").get("title", "").casefold() != title.casefold():
+            continue
+        if r["status"] == "proposed" and (r["expires"] or 0) > now:
+            return None, "already waiting for approval"
+        if r["status"] in ("approved", "running"):
+            return None, "already being created"
+        if r["status"] == "done" and r["created"] > now - TICKET_REPEAT_S:
+            return None, f"already done: {r['result']}"
+    a = _add(store, None, "atera_new", hid, f"Create ticket: {title}", detail,
+             {"console": console, "title": title, "detail": detail, "priority": priority, "notify": bool(notify)})
+    store.db.execute("UPDATE actions SET expires=? WHERE id=?", (now + TICKET_TTL_S, a["id"]))
+    store.commit()
+    return a, "waiting for approval"
+
+
+def notify_tickets(m) -> None:
+    """Send newly requested tickets to the phone once, with an Approve button (main loop only)."""
+    for r in m.store.db.execute("SELECT * FROM actions WHERE kind='atera_new' AND status='proposed'").fetchall():
+        t = json.loads(r["target"] or "{}")
+        if not t.get("notify") or (r["expires"] or 0) < time.time():
+            continue
+        t["notify"] = False   # first, so a failing phone can't cause a message every cycle
+        m.store.db.execute("UPDATE actions SET target=? WHERE id=?", (json.dumps(t), r["id"]))
+        m.store.commit()
+        m.alerter.send("info", f"Ticket request: {r['console']}", f"{t.get('title')}\n{t.get('detail')}"[:600],
+                       channels=["push"], actions=[{"id": r["id"], "title": "Create the Atera ticket"}])
 
 
 def propose_atera_test(store, hid: str, console: str) -> dict:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 (2026-12-31)
+- General Atera tickets for planned work at client sites, with the same rules as outage tickets: you approve each one,
+  you're always the contact, the customer is never emailed. Write one under New Atera ticket in a client site's panel,
+  or approve one requested from the reports Mac (Ticket requests on the page, or the phone notification).
+- They're filed as a Request and stay open until you close them. The same title isn't requested twice within 30 days.
+- The data port can now request a ticket; it still can't approve or run anything.
+
 ## 0.12.2 (2026-12-21)
 - Texts match the wording submitted for toll-free verification ("<Business> alert: ... Reply STOP to opt out."; new
   option sms_business_name) and are sent only for network outages (console or site offline, main internet down) and

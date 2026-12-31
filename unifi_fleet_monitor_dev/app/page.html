@@ -78,6 +78,8 @@ details summary{cursor:pointer;color:var(--accent);margin:10px 0}
 .spark{width:100%;height:80px;display:block;margin:4px 0}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:6px 0}
 .stats div{background:var(--chip);border-radius:8px;padding:6px 10px}.stats b{display:block;font-size:16px}.stats span{font-size:11px;color:var(--muted)}
+.pre{white-space:pre-wrap}
+#tkt,#tkp{width:100%;max-width:none;box-sizing:border-box;padding:8px;margin-bottom:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit}
 textarea{width:100%;min-height:90px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit}
 .btnrow{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 button.mini{border:1px solid var(--line);background:transparent;color:var(--accent);border-radius:6px;font-size:11px;
@@ -94,6 +96,7 @@ button.mini{border:1px solid var(--line);background:transparent;color:var(--acce
   <div id="banner"></div>
   <div class="hero" id="hero"></div>
   <h2>Problems right now</h2><div id="problems"></div>
+  <div id="treqs" hidden><h2>Ticket requests</h2><div class="list" id="treq"></div></div>
   <h2>Sites</h2><div id="sites"></div>
   <h2>Last 7 days</h2><div class="wrap" id="incidents"></div>
   <h2>Acknowledged (still open)</h2><div id="known"></div>
@@ -211,6 +214,12 @@ function render() {
     <button class="btn ghost" data-dismiss="${a.id}">Dismiss</button></div>`).join("")}`;
   $("problems").innerHTML = p.length ? `<div class="list">${p.map(prow).join("")}</div>`
     : `<div class="list"><div class="row"><span class="dot"></span><div class="t">Nothing open. Alerts go out as soon as something breaks.</div></div></div>`;
+  const tr = data.ticket_requests || [];
+  $("treqs").hidden = !tr.length;
+  $("treq").innerHTML = tr.map(a => `<div class="row prop"><span class="dot known"></span>
+    <div class="t"><b>${esc(a.title)}</b><small>${esc(a.console)} · requested ${when(a.created)}</small><small class="pre">${esc(a.detail)}</small></div>
+    <button class="btn" data-approve="${a.id}" data-title="${esc(a.title)} (${esc(a.console)}). You're the contact; the customer isn't emailed.">Approve</button>
+    <button class="btn ghost" data-dismiss="${a.id}">Dismiss</button></div>`).join("");
   $("known").innerHTML = data.known.length ? `<div class="list">${data.known.map(c => `<div class="row"><span class="dot known"></span>
     <div class="t">${esc(c.title)}<small>Since ${when(c.first_seen)} · ${dur(data.now - c.first_seen)} · acknowledged ${when(c.acked_at)}.
     Still open: you'll get a message when it's resolved.</small></div>
@@ -496,7 +505,12 @@ function openPanel(kind, el) {
       <h4>Uptime</h4><div class="stats">${upl(g.uptime7, "7 days")}${upl(g.uptime30, "30 days")}${upl(g.uptime90, "90 days")}</div>
       <small class="muted">Measured by the monitor${u.measured_from ? " since " + when(u.measured_from) : ""}; periods before it started aren't counted.</small>
       <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${data.atera && g.client ? `
-      <h4>Atera</h4><p class="muted">Checks the Atera connection for this site's customer: one ticket, commented on and closed right away.</p>
+      <h4>New Atera ticket</h4><p class="muted">For planned work at this site. You're the contact, so the customer isn't emailed. It stays open until you close it.</p>
+      <input id="tkt" maxlength="150" aria-label="Ticket title" placeholder="Title">
+      <textarea id="tkd" maxlength="8000" aria-label="Ticket description" placeholder="What needs to be done"></textarea>
+      <select id="tkp" aria-label="Priority"><option>Low</option><option selected>Medium</option><option>High</option></select>
+      <div class="btnrow"><button class="mini" data-ticket="${esc(g.ticket_console || "")}">Create ticket</button></div>
+      <h4>Atera connection</h4><p class="muted">Checks the Atera connection for this site's customer: one ticket, commented on and closed right away.</p>
       <button class="mini" data-atera="${esc(g.consoles[0].id)}" data-console="${esc(g.consoles[0].name)}">Atera test ticket</button>` : ""}
       <h4>Notes</h4><textarea id="note" aria-label="Notes for ${esc(g.site)}" placeholder="Your notes for this site (kept in the monitor only)">${esc(g.note)}</textarea>
       <div class="btnrow"><button class="mini" data-note="${esc(g.site)}">Save notes</button><span id="notemsg" class="muted"></span></div>`;
@@ -526,11 +540,15 @@ $("q").addEventListener("input", render);
 document.addEventListener("click", async ev => {
   const fb = ev.target.closest("[data-filter]");
   if (fb) { filt = fb.dataset.filter; localStorage.setItem("ufm-filter", filt); render(); return; }
-  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera],[data-upgrade],[data-cancel],[data-upall],[data-isp],[data-maint],[data-note]");
+  const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera],[data-upgrade],[data-cancel],[data-upall],[data-isp],[data-maint],[data-note],[data-ticket]");
   if (x) {
     let url, body, ask, reopen = x.closest("#drawer") ? () => { const gi = data.sites.findIndex(s => s.site === $("dtitle").textContent);
       if (gi >= 0) openPanel("site", {dataset: {i: gi}}); } : null;
     if (x.hasAttribute("data-note")) { url = "api/site_note"; body = {site: x.dataset.note, text: $("note").value}; reopen = null; }
+    else if (x.hasAttribute("data-ticket")) { url = "api/action/ticket";
+      body = {site: x.dataset.ticket, title: $("tkt").value.trim(), detail: $("tkd").value.trim(), priority: $("tkp").value};
+      if (!body.title || !body.detail) { alert("Add a title and a description first."); return; }
+      ask = `Create this ticket in Atera for ${x.dataset.ticket}?\n\n${body.title}`; }
     else if (x.hasAttribute("data-maint")) { url = "api/maintenance"; body = {site: x.dataset.maint, hours: +x.dataset.hours};
       ask = +x.dataset.hours > 0 ? `Mute alerts for ${x.dataset.maint} until ${when(data.now + +x.dataset.hours * 3600)}?` : null; }
     else if (x.hasAttribute("data-cancel")) { url = "api/action/cancel"; body = {id: +x.dataset.cancel};
@@ -551,7 +569,7 @@ document.addEventListener("click", async ev => {
     if (ask && !confirm(ask)) return;
     x.disabled = true;
     try { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-      const j = await r.json().catch(() => ({})); if (!r.ok) alert("Not done: " + (j.why || r.status));
+      const j = await r.json().catch(() => ({})); if (!r.ok) { alert("Not done: " + (j.why || r.status)); if (x.hasAttribute("data-ticket")) { x.disabled = false; return; } }
       else if (x.hasAttribute("data-note")) { $("notemsg").textContent = "Saved."; x.disabled = false; } }
     catch (e) { alert("Couldn't reach the monitor: " + e); }
     await load(); if (reopen) reopen(); return;

@@ -135,7 +135,10 @@ class Atera:
         return exact[0]
 
     # --------------------------------------------------------------- tickets
-    def create_ticket(self, customer: dict, title: str, description: str, site_down: bool, site: str = "") -> int:
+    def create_ticket(self, customer: dict, title: str, description: str, site_down: bool, site: str = "",
+                      general: str | None = None) -> int:
+        """general: the priority (Low/Medium/High) of a general work ticket, filed as a Request instead of an
+        Incident. The contact rule is the same for every ticket."""
         contact = self.contact_for(customer)
         self.filed_under = (contact.get("CustomerName")
                             or next((c.get("CustomerName") for c in self.customers() if c.get("CustomerID") == contact.get("CustomerID")),
@@ -144,6 +147,8 @@ class Atera:
                 "TicketPriority": "Critical" if site_down else "High",
                 "TicketImpact": "Site Down" if site_down else "Major",
                 "TicketStatus": "Open", "TicketType": "Incident", "EndUserID": contact["EndUserID"]}
+        if general:
+            body.update({"TicketPriority": general, "TicketImpact": "Minor", "TicketType": "Request"})
         r = self._req("POST", "/tickets", body)
         tid = _ticket_id(r)
         if not tid:
