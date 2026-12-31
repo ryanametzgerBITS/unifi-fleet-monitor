@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1 (2026-12-31)
+- Fixed: consoles of two different clients were shown as one site when they shared an internet address (e.g. a client's
+  router set up at the office). A site is now the same address and the same client name. This also corrects uptime,
+  maintenance mode and "SITE DOWN" alerts for those sites.
+- Two sites with the same name no longer share uptime, notes or maintenance; the smaller one shows its console's name.
+
 ## 0.13.0 (2026-12-31)
 - General Atera tickets for planned work at client sites, with the same rules as outage tickets: you approve each one,
   you're always the contact, the customer is never emailed. Write one under New Atera ticket in a client site's panel,

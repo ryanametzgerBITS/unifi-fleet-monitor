@@ -28,6 +28,16 @@ APPS = {"network": "critical", "protect": "critical", "access": "warning", "talk
 APP_LABEL = {"network": "Network", "protect": "Protect (cameras)", "access": "Access (doors)", "talk": "Talk (phones)"}
 
 
+def site_key(ip: str | None, name: str) -> str | None:
+    """Consoles are at the same site when they share a public address AND their names start with the same word
+    (the client). The address alone isn't enough: a client's router set up at the office reports the office's
+    address, and would otherwise be mixed up with the office's own consoles."""
+    if not ip:
+        return None
+    first = next((w for w in "".join(ch if ch.isalnum() else " " for ch in (name or "").casefold()).split()), "")
+    return f"{ip}|{first}"
+
+
 @dataclass
 class Condition:
     key: str
@@ -148,11 +158,12 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
     def is_up(h):
         return not h.get("isBlocked") and (h.get("reportedState") or {}).get("state") == "connected"
 
-    # consoles that share a public address are at the same site (e.g. a UDR and the UNVR behind it)
-    by_ip: dict[str, list] = {}
+    # consoles that share a public address and a client name are at the same site (e.g. a UDR and the UNVR behind it)
+    by_site: dict[str, list] = {}
     for h in hosts:
-        if h.get("ipAddress"):
-            by_ip.setdefault(h["ipAddress"], []).append(h)
+        sk = site_key(h.get("ipAddress"), names[h["id"]])
+        if sk:
+            by_site.setdefault(sk, []).append(h)
     offline: dict[str, Condition] = {}
     for h in hosts:
         name = names[h["id"]]
@@ -161,7 +172,7 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
         ip = site_ip.get(h["id"])
         st = store.ping_state(ip) if ip else None
         since = f"Not connected to the UniFi cloud since {local(h.get('lastConnectionStateChange'))}."
-        mates = [m for m in by_ip.get(h.get("ipAddress") or "", []) if m["id"] != h["id"]]
+        mates = [m for m in by_site.get(site_key(h.get("ipAddress"), name) or "", []) if m["id"] != h["id"]]
         mates_up = [names[m["id"]] for m in mates if is_up(m)]
         if mates and mates_up:
             title = f"{name}: console offline (rest of the site is online)"
@@ -408,7 +419,7 @@ def _summary(hosts, sites, groups, names, rules) -> list:
                 if c.get("name") in APPS and c.get("installState") == "installed" and c.get("isConfigured")}
         out.append({"id": hid, "name": name, "model": model, "owner": bool(h.get("owner")),
                     "connected": not h.get("isBlocked") and rs.get("state") == "connected",
-                    "since": h.get("lastConnectionStateChange"), "group": h.get("ipAddress") or hid,
+                    "since": h.get("lastConnectionStateChange"), "group": site_key(h.get("ipAddress"), name) or hid,
                     "devices": sum(1 for d in dl if not d.get("isConsole")),
                     "devices_online": sum(1 for d in dl if not d.get("isConsole") and d.get("status") == "online"),
                     "offline": offline, "apps": apps, "wan": wan_by_host.get(hid), "updates": _updates(h, dl),

@@ -122,6 +122,12 @@ class Status:
             pats = [str(p).strip().casefold() for p in self.m.o.get("client_sites") or [] if str(p).strip()]
             client = any(p in n.casefold() for p in pats for n in [label] + [c["name"] for c in consoles])
             out.append({"site": label, "consoles": consoles, "client": client})
+        # site names are used as keys (uptime, maintenance, notes), so two sites can't share one: the biggest keeps it
+        seen: set = set()
+        for g in sorted(out, key=lambda g: (-len(g["consoles"]), g["consoles"][0]["name"])):
+            if g["site"] in seen:
+                g["site"] = g["consoles"][0]["name"]
+            seen.add(g["site"])
         return sorted(out, key=lambda g: g["site"].casefold())
 
     def coverage(self, db, start: float, end: float) -> tuple[float, float | None]:
