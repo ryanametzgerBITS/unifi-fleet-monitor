@@ -113,19 +113,39 @@ def maintenance(store, now: float) -> dict[str, dict]:
     return {s: v for s, v in (store.get_meta("maintenance", {}) or {}).items() if (v.get("until") or 0) > now}
 
 
+STAGES = {"staging": "Staging", "development": "Development", "nonproduction": "Non-production"}   # default: production
+
+
+def stages(store) -> dict[str, dict]:
+    """Consoles that aren't in production: host id -> {"stage", "since"}. They're watched but never alert or count."""
+    return {h: v for h, v in (store.get_meta("stages", {}) or {}).items() if (v or {}).get("stage") in STAGES}
+
+
+def staged_key(staged, key: str) -> bool:
+    """Is this problem or event key ("check:<host id>[:device]") about one of the consoles that aren't in production?"""
+    rest = (key or "").partition(":")[2]
+    return any(rest == h or rest.startswith(h + ":") for h in staged)
+
+
 def hold(store, conds: list, now: float, maint_consoles: set[str] | None = None) -> list:
     """Drop NEW problems that are expected right now:
     - device_offline on a console where an approved firmware update is running (or finished < 10 min ago);
-    - anything on a console whose site is in maintenance mode.
+    - anything on a console whose site is in maintenance mode;
+    - anything on a console that isn't in production (staging, development, non-production).
     Problems already open stay as they are (so nothing is falsely reported resolved); whatever is still wrong
     once the update window or maintenance ends alerts as usual."""
     quiet = updating_hosts(store, now)
     maint_consoles = maint_consoles or set()
-    if not quiet and not maint_consoles:
+    staged = stages(store)
+    if not quiet and not maint_consoles and not staged:
         return conds
-    known = {row["key"] for row in store.conditions()}
+    rows = store.conditions()
+    known = {row["key"] for row in rows}
+    alerted = {row["key"] for row in rows if row["alerted"]}
     keep = []
     for c in conds:
+        if c.key not in alerted and staged_key(staged, c.key):
+            continue
         if c.key not in known:
             if c.console in maint_consoles:
                 log.info("Held back (maintenance mode): %s", c.title)

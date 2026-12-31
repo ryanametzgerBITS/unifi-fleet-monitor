@@ -159,8 +159,12 @@ def fast_checks(api: SiteManager, rules: Rules, store) -> FastResult:
         return not h.get("isBlocked") and (h.get("reportedState") or {}).get("state") == "connected"
 
     # consoles that share a public address and a client name are at the same site (e.g. a UDR and the UNVR behind it)
+    # (a console that isn't in production, e.g. a spare on the shelf, says nothing about its site: leave it out)
+    staged = store.get_meta("stages", {}) or {}
     by_site: dict[str, list] = {}
     for h in hosts:
+        if h["id"] in staged:
+            continue
         sk = site_key(h.get("ipAddress"), names[h["id"]])
         if sk:
             by_site.setdefault(sk, []).append(h)

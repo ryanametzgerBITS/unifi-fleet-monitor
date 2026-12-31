@@ -19,7 +19,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from actions import is_client
+from actions import STAGES, is_client, staged_key
 
 log = logging.getLogger("web")
 ALLOWED = {"172.30.32.2", "127.0.0.1", "::1"}
@@ -99,7 +99,7 @@ def _client_view(cview: dict, g: dict) -> dict | None:
 
 def _needs_attention(g: dict, now: float) -> bool:
     return bool(g["state"] in ("down", "warn") or g.get("updates") or g.get("maintenance")
-                or any(not d.get("expected") for c in g["consoles"] for d in c.get("offline") or []))
+                or any(not d.get("expected") for c in g["consoles"] if not c["stage"] for d in c.get("offline") or []))
 
 
 class Status:
@@ -111,17 +111,27 @@ class Status:
         db.row_factory = sqlite3.Row
         return db
 
+    def stages(self) -> dict:
+        with self._db() as db:
+            r = db.execute("SELECT v FROM meta WHERE k='stages'").fetchone()
+        return {h: v for h, v in (json.loads(r[0]) if r else {}).items() if (v or {}).get("stage") in STAGES}
+
     def groups(self) -> list[dict]:
         by: dict = {}
+        staged = self.stages()
         for c in list(self.m.summary):
+            c["stage"] = (staged.get(c["id"]) or {}).get("stage")   # None = production
+            c["stage_since"] = (staged.get(c["id"]) or {}).get("since")
             by.setdefault(c["group"], []).append(c)
         out = []
         for consoles in by.values():
-            consoles.sort(key=lambda c: (c.get("wan") is None, c["name"]))
+            consoles.sort(key=lambda c: (bool(c["stage"]), c.get("wan") is None, c["name"]))
             label = _label([c["name"] for c in consoles])
             pats = [str(p).strip().casefold() for p in self.m.o.get("client_sites") or [] if str(p).strip()]
             client = any(p in n.casefold() for p in pats for n in [label] + [c["name"] for c in consoles])
-            out.append({"site": label, "consoles": consoles, "client": client})
+            # the whole site has a status only when none of its consoles is in production
+            out.append({"site": label, "consoles": consoles, "client": client,
+                        "stage": consoles[0]["stage"] if all(c["stage"] for c in consoles) else None})
         # site names are used as keys (uptime, maintenance, notes), so two sites can't share one: the biggest keeps it
         seen: set = set()
         for g in sorted(out, key=lambda g: (-len(g["consoles"]), g["consoles"][0]["name"])):
@@ -217,18 +227,24 @@ class Status:
         for r in isp_rows:
             isp_by_host.setdefault(r["host_id"], []).append(r)
         site_of = {c["name"]: g["site"] for g in groups for c in g["consoles"]}
+        staged = {c["id"] for g in groups for c in g["consoles"] if c["stage"]}
+        conds = [c for c in conds if not staged_key(staged, c["key"])]   # not in production: not a problem
         for g in groups:
+            live = [c for c in g["consoles"] if not c["stage"]]
             mine = [c for c in conds if site_of.get(c["console"]) == g["site"]]
             g["problems"] = mine
             new = [c for c in mine if not c.get("acked_at")]
-            down = any(not c["connected"] for c in g["consoles"])
+            down = any(not c["connected"] for c in live)
             crit = any(c["severity"] == "critical" for c in new)
             g["state"] = "down" if down or crit else "warn" if new else "known" if mine else "ok"
-            g["devices"] = sum(c["devices"] for c in g["consoles"])
-            g["devices_online"] = sum(c["devices_online"] for c in g["consoles"])
+            g["devices"] = sum(c["devices"] for c in live or g["consoles"])
+            g["devices_online"] = sum(c["devices_online"] for c in live or g["consoles"])
+            if g["stage"]:   # uptime means nothing for equipment that isn't in service
+                for u in (up, up30, up90):
+                    (u.get(g["site"]) or {})["uptime_pct"] = None
             g["uptime7"] = up.get(g["site"])
             g["incidents7"] = sum(1 for i in inc if site_of.get(i["console"]) == g["site"])
-            g["updates"] = sum(len(c.get("updates") or []) for c in g["consoles"])
+            g["updates"] = sum(len(c.get("updates") or []) for c in live)
             g["uptime30"], g["uptime90"] = up30.get(g["site"]), up90.get(g["site"])
             g["maintenance"] = maint.get(g["site"])
             g["note"] = notes.get(g["site"]) or ""
@@ -261,11 +277,13 @@ class Status:
             c["proposals"] = [a for a in acts if a["condition_key"] == c["key"] and a["status"] == "proposed"
                               and (a["expires"] or 0) > now]
             c["atera_ticket"] = tickets.get(c["key"])
+        prod = [c for g in groups for c in g["consoles"] if not c["stage"]]
         return {"now": now, "last_check": self.m.last_check, "started": self.m.started,
-                "consoles": len(self.m.summary), "consoles_up": sum(1 for c in self.m.summary if c["connected"]),
-                "devices": sum(c["devices"] for c in self.m.summary),
-                "devices_online": sum(c["devices_online"] for c in self.m.summary),
-                "updates": sum(len(c.get("updates") or []) for c in self.m.summary),
+                "consoles": len(prod), "consoles_up": sum(1 for c in prod if c["connected"]),
+                "devices": sum(c["devices"] for c in prod),
+                "devices_online": sum(c["devices_online"] for c in prod),
+                "updates": sum(len(c.get("updates") or []) for c in prod),
+                "stages": STAGES, "staged": len(staged),
                 "problems": [c for c in conds if not c.get("acked_at")],
                 "known": [c for c in conds if c.get("acked_at")],   # acknowledged, still open
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
@@ -416,6 +434,22 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                     log.info("Maintenance mode off for %s", site)
                 st.set_meta("maintenance", {k: v for k, v in m.items() if v.get("until", 0) > time.time()})
                 st.db.close()
+                return self._send(200, b'{"ok": true}', "application/json")
+            if path.endswith("/api/stage"):
+                con = next((c for g in groups.values() for c in g["consoles"] if c["id"] == body.get("host_id")), None)
+                stage = str(body.get("stage") or "")
+                if not con or (stage != "production" and stage not in STAGES):
+                    return self._send(404, b'{"ok": false, "why": "unknown console or status"}', "application/json")
+                from store import Store
+                st = Store(monitor.db_path)
+                m = st.get_meta("stages", {}) or {}
+                if stage == "production":
+                    m.pop(con["id"], None)
+                elif (m.get(con["id"]) or {}).get("stage") != stage:
+                    m[con["id"]] = {"stage": stage, "since": time.time()}
+                st.set_meta("stages", m)
+                st.db.close()
+                log.info("Status of %s: %s", con["name"], stage)
                 return self._send(200, b'{"ok": true}', "application/json")
             if path.endswith("/api/site_note"):
                 site = body.get("site")

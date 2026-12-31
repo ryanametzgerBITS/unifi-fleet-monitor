@@ -146,6 +146,11 @@ Problems that were already open before the update stay as they are, and a device
   New problems at that site don't alert and aren't recorded as incidents; problems already open stay as they are,
   and whatever is still wrong when it ends alerts as usual. For on-site work, console-side installs or a planned
   restart. Shown as a 🔧 chip on the card and a tile at the top.
+- **Status.** In a site's panel, each console is Production (the default), Staging, Development or Non-production.
+  Only Production alerts and counts (site color, totals, updates, Home Assistant sensors, daily summary). The others
+  are still checked and shown with a 🧪 chip, so replacement or test equipment doesn't make a site look down. Back on
+  Production, anything still wrong shows again, and new problems alert. A console that has been online for a day with
+  another status gets one reminder.
 - **Internet reliability.** The provider's hourly figures for each site's main line (Site Manager, kept 100 days):
   a 7-day response-time chart with outage hours marked, hours with drops and total downtime (7 and 30 days),
   average response and packet loss. They catch drops of a minute or two that are too short for the 2-minute

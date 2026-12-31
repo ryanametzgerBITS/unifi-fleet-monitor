@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (2026-12-31)
+- Status for each console: Production (the default), Staging, Development or Non-production. Set it in the site panel.
+  Only Production alerts, turns a site red or counts in the totals; the others stay visible with their status.
+- Equipment that isn't in production is left out when deciding whether a whole site is down, so a spare on the shelf
+  can't hide or cause a SITE DOWN alert.
+- One reminder if a console has been online for a day while it's still marked as not in production.
+
 ## 0.13.1 (2026-12-31)
 - Fixed: consoles of two different clients were shown as one site when they shared an internet address (e.g. a client's
   router set up at the office). A site is now the same address and the same client name. This also corrects uptime,

@@ -94,10 +94,12 @@ class Monitor:
         prefix = "sensor.unifi_dev_site_" if self.o.get("_dev") else "sensor.unifi_site_"
         open_rows = [r for r in self.store.conditions() if r["alerted"]]
         maint = actions.maintenance(self.store, now)
+        staged = actions.stages(self.store)
+        open_rows = [r for r in open_rows if not actions.staged_key(staged, r["key"])]
         for g in Status(self).groups():
             names = {c["name"] for c in g["consoles"]}
             mine = [r for r in open_rows if r["console"] in names]
-            down = any(not c["connected"] for c in g["consoles"]) or any(
+            down = any(not c["connected"] and not c["stage"] for c in g["consoles"]) or any(
                 r["severity"] == "critical" and not r["acked_at"] for r in mine)
             state = "maintenance" if g["site"] in maint else "down" if down else "problem" if any(
                 not r["acked_at"] for r in mine) else "ok"
@@ -109,7 +111,7 @@ class Monitor:
                 "friendly_name": f"UniFi {g['site']}" + (" (Dev)" if self.o.get("_dev") else ""),
                 "icon": {"ok": "mdi:check-network", "problem": "mdi:alert", "down": "mdi:lan-disconnect",
                          "maintenance": "mdi:wrench"}[state],
-                "client": g["client"], "problems": [r["title"] for r in mine],
+                "client": g["client"], "stage": g["stage"] or "production", "problems": [r["title"] for r in mine],
                 "devices": sum(c["devices"] for c in g["consoles"]),
                 "devices_online": sum(c["devices_online"] for c in g["consoles"])})
             self._sensor_sent[ent] = (state, now)
@@ -121,6 +123,31 @@ class Monitor:
             return set()
         from web import Status
         return {c["name"] for g in Status(self).groups() if g["site"] in active for c in g["consoles"]}
+
+    def stage_reminder(self, now: float) -> None:
+        """A console marked staging that has been online for a day may be in service by now, with its alerts off:
+        say so once, so a real outage isn't missed because nobody switched it back to production."""
+        staged = actions.stages(self.store)
+        seen = self.store.get_meta("stage_online", {}) or {}
+        new = {}
+        for c in self.summary:
+            st = staged.get(c["id"])
+            if not st or not c["connected"]:
+                continue
+            s = dict(seen.get(c["id"]) or {})   # a copy, so the comparison below sees the change
+            if s.get("set") != st.get("since"):
+                s = {"set": st.get("since"), "from": now, "told": False}
+            if not s["told"] and now - s["from"] >= 86400:
+                self.alerter.send("info", f"{c['name']}: still marked {actions.STAGES[st['stage']]}, online for a day",
+                                  "It doesn't alert while it has that status. If it's in service now, set it to Production "
+                                  "in its site panel on the UniFi Fleet Status page.")
+                s["told"] = True
+            new[c["id"]] = s
+        for hid, s in seen.items():   # offline again: the day starts over, but it's still said only once
+            if hid in staged and hid not in new and s.get("told") and s.get("set") == staged[hid].get("since"):
+                new[hid] = s
+        if new != seen:
+            self.store.set_meta("stage_online", new)
 
     def process(self, conds: list[Condition], families_ok: set[str], now: float) -> None:
         conds = actions.hold(self.store, conds, now, self.maint_consoles(now))
@@ -146,13 +173,14 @@ class Monitor:
                                       actions=props,
                                       sms=f"{c.title}. First seen {local(row['first_seen'])}."
                                       if c.check in TEXT_CHECKS else None)
+        staged = actions.stages(self.store)
         for row in self.store.conditions():
             if row["key"] in seen or row["family"] not in families_ok:
                 continue
             if self.store.mark_clear(row["key"]) < 2:
                 continue
             confirmed = row["polls"] >= self.rules.confirm(row["check_name"])
-            if row["alerted"] == 1:
+            if row["alerted"] == 1 and not actions.staged_key(staged, row["key"]):
                 self.alerter.send("resolved", f"Resolved: {row['title']}",
                                   f"Back to normal at {local(now)}; lasted about {fmt_dur(now - row['first_seen'])} "
                                   f"(from {local(row['first_seen'])}).",
@@ -169,8 +197,11 @@ class Monitor:
 
     def events(self, events, now: float) -> None:
         quiet = self.maint_consoles(now) if events else set()
+        staged = actions.stages(self.store) if events else {}
         for e in events:
             if self.baseline:
+                continue
+            if actions.staged_key(staged, e.key):   # not in production: nothing to report
                 continue
             if e.console in quiet:   # maintenance mode: keep it in the history, but don't alert
                 log.info("Not alerted (maintenance mode): %s", e.title)
@@ -213,6 +244,10 @@ class Monitor:
         self.process(res.conditions, {"fast", "monitor"}, now)
         self.events(res.events, now)
         self.alerter.heartbeat(True)
+        try:
+            self.stage_reminder(now)
+        except Exception:  # noqa: BLE001
+            log.exception("stage reminder failed")
         try:
             self.site_sensors(now)
         except Exception:  # noqa: BLE001
@@ -310,7 +345,8 @@ class Monitor:
             self.store.commit()
 
     def update_sensor(self, now: float) -> None:
-        rows = [r for r in self.store.conditions() if r["alerted"]]
+        staged = actions.stages(self.store)
+        rows = [r for r in self.store.conditions() if r["alerted"] and not actions.staged_key(staged, r["key"])]
         self.alerter.ha_sensor(sum(1 for r in rows if not r["acked_at"]), {
             "friendly_name": "UniFi Fleet Monitor (Dev)" if self.o.get("_dev") else "UniFi Fleet Monitor", "icon": "mdi:lan-check",
             "consoles": len(self.hosts), "devices": self.devices, "last_check": local(now),
@@ -322,7 +358,8 @@ class Monitor:
         now = time.time()
         open_rows = sorted(self.store.conditions(), key=lambda r: r["first_seen"])
         inc = self.store.incidents_since(now - 86400)
-        open_rows = [r for r in open_rows if r["alerted"]]
+        staged = actions.stages(self.store)
+        open_rows = [r for r in open_rows if r["alerted"] and not actions.staged_key(staged, r["key"])]
         lines = ["Open problems:"] + ([f"- {r['title']} (since {local(r['first_seen'])})"
                                        + (" [acknowledged]" if r["acked_at"] else "") for r in open_rows] or ["- none"])
         lines += ["", "Last 24 hours:"] + ([f"- {local(i['started'])}: {i['title']} "
