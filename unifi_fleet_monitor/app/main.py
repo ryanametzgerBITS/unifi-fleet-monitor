@@ -27,6 +27,7 @@ from rules import Rules  # noqa: E402
 from store import Store  # noqa: E402
 from web import serve  # noqa: E402
 import actions  # noqa: E402
+import notices  # noqa: E402
 
 log = logging.getLogger("monitor")
 TEXT_CHECKS = ("console_offline", "primary_wan_down")   # the only problems that go out as text messages
@@ -270,6 +271,12 @@ class Monitor:
         self.process(conds, ok, now)
         self.events(events, now)
         refine_updates(self.summary, self.console_fw)
+        try:
+            from web import Status
+            for what in notices.sweep(self.store, Status(self).groups(), self.health, now):
+                log.info("Acknowledged notice is gone, moved to the history: %s", what)
+        except Exception:  # noqa: BLE001
+            log.exception("checking acknowledged notices failed")
 
     def isp_hourly(self) -> None:
         """Hourly internet figures (response time, packet loss, downtime) for each site's main line, kept 100 days

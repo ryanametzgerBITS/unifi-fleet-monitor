@@ -69,7 +69,9 @@ details summary{cursor:pointer;color:var(--accent);margin:10px 0}
 .row.prop{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
 .chip.stage{background:color-mix(in srgb,var(--known) 30%,var(--card))}
 .stg{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}.stg label{flex:1 1 200px}.stg select{padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit}
-.row a{color:var(--accent)}
+.row a,#dbody p a{color:var(--accent)}
+.nform{margin-top:8px}.nform textarea{min-height:64px;box-sizing:border-box}.nform select{padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;max-width:100%}
+.dl button.mini{padding:3px 8px;flex:none}.dl details summary{margin:4px 0;font-size:12px}
 .chip.maint{background:color-mix(in srgb,var(--accent) 22%,var(--card))}
 .chip.grade{background:color-mix(in srgb,var(--ok) 16%,var(--card))}
 .devbadge{background:#7a5af8;color:#fff;border-radius:6px;padding:1px 8px;font-size:12px;vertical-align:middle;margin-left:6px}
@@ -124,25 +126,6 @@ const ago = ts => dur(Date.now()/1000 - ts);
 let data = null, filt = localStorage.getItem("ufm-filter") || "all";
 const tsOf = v => v == null || v === "" ? null : typeof v === "number" ? (v > 1e12 ? v / 1000 : v) : Date.parse(v) / 1000;
 const at = ts => new Date(ts * 1000).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"});
-function healthItems(c) {
-  const h = c.health || {}, out = [];
-  if (c.owner && c.connected) {
-    const b = tsOf(c.backup);
-    if (b == null) out.push({lvl: "warn", t: "No cloud backup on record"});
-    else if (data.now - b > 14 * 86400) out.push({lvl: "warn", t: `Cloud backup ${Math.floor((data.now - b) / 86400)} days old`});
-  }
-  for (const u of h.ups || []) {
-    if (u.on_battery) out.push({lvl: "bad", t: `${u.name} on battery (${u.pct ?? "?"}%)`});
-    else if (u.pct != null && u.pct < 50 && !u.charging) out.push({lvl: "warn", t: `${u.name} battery ${u.pct}%`});
-    else if (u.minutes != null && u.minutes < 10) out.push({lvl: "warn", t: `${u.name}: only ${u.minutes} min runtime`});
-  }
-  for (const d of h.drives || []) {
-    if ((d.healthy && d.healthy !== "good") || d.bad > 0 || (d.state && d.state !== "normal"))
-      out.push({lvl: "bad", t: `Drive ${d.slot}: ${d.healthy || d.state}${d.bad ? ", " + d.bad + " bad sectors" : ""}`});
-    else if ((d.hours || 0) > 40000) out.push({lvl: "warn", t: `Drive ${d.slot} is ${(d.hours / 8760).toFixed(1)} years old`});
-  }
-  return out;
-}
 const tixUrl = id => `https://app.atera.com/new/ticket/${encodeURIComponent(id)}`;
 function tixList(items, site, none) {
   return items.length ? `<div class="list">${items.map(t => `<div class="row"><span class="dot ${t.open ? "known" : ""}"></span>
@@ -152,15 +135,34 @@ function tixList(items, site, none) {
 }
 const live = g => g.consoles.filter(c => !c.stage);
 const stageName = s => (data.stages || {})[s] || s;
-const siteHealth = g => live(g).flatMap(c => healthItems(c).map(x => ({...x, console: c.name})));
-function lifecycle(g) {
-  const out = [], seen = new Set();
-  for (const c of live(g)) {
-    for (const d of (c.health || {}).eol || []) { seen.add(d.name); out.push({name: d.name, model: d.model, why: "End of life (Ubiquiti)", console: c.name}); }
-    for (const d of c.devices_list || []) if (d.legacy && !seen.has(d.name)) { seen.add(d.name); out.push({name: d.name, model: d.model, why: `Legacy: no more updates (${d.legacy})`, console: c.name}); }
-    for (const u of c.updates || []) if (u.blocked) out.push({name: u.name, model: "", why: `Update to ${u.to || "newer version"} blocked by an old device`, console: c.name, blocked: true});
-  }
-  return out;
+const openN = (g, k) => (g.notices || []).filter(n => n.group === k && n.open);
+const siteHealth = g => openN(g, "health"), lifecycle = g => openN(g, "life");
+const day = ts => new Date(ts * 1000).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"});
+let nOpen = {};
+const noteOf = a => `<small class="pre">“${esc(a.note)}”</small>${(a.earlier || []).length ? `<details><summary>Earlier notes (${a.earlier.length})</summary>${[...a.earlier].reverse().map(e => `<small class="pre">${day(e.at)}: “${esc(e.note)}”</small>`).join("")}</details>` : ""}`;
+function ackForm(key, a) {
+  const id = "nf" + Object.keys(nOpen).length; nOpen[id] = key;
+  return `<div class="nform" id="${id}" hidden><textarea aria-label="Note" placeholder="What was decided, and why? For example: client is staying on this until next year's budget.">${esc(a ? a.note : "")}</textarea>
+    <div class="btnrow"><select aria-label="Remind me">${[...(a && a.review && !a.due && a.review > data.now ? [[-1, "Keep " + day(a.review)]] : []), [0, "Don't remind me"], [3, "Bring it back in 3 months"], [6, "Bring it back in 6 months"], [12, "Bring it back in 1 year"]]
+      .map(([v, l]) => `<option value="${v}"${v === (!a || (a.review && a.review <= data.now) ? 12 : a.review ? -1 : 0) ? " selected" : ""}>${l}</option>`).join("")}</select>
+    <button class="btn" data-nsave="${id}">Save</button><button class="btn ghost" data-nform="${id}">Cancel</button></div></div>`;
+}
+const nBtn = l => `<button class="mini" data-nform="nf${Object.keys(nOpen).length - 1}">${l}</button>`;
+function noticeRow(n) {
+  const f = n.lvl === "warn" ? ackForm(n.key, n.ack) : "";
+  return `<li>${dot(n.lvl === "bad" ? "down" : "warn")}<div class="t">${n.name ? `<b>${esc(n.name)}</b>` : esc(n.t)}<small>${n.name ? esc((n.model ? n.model + " · " : "") + n.t) : esc(n.console)}</small>
+    ${n.due ? `<small>Back for review. You acknowledged it ${day(n.ack.at)}:</small>${noteOf(n.ack)}` : ""}${f}</div>${f ? nBtn(n.due ? "Acknowledge again" : "Acknowledge") : ""}</li>`;
+}
+function decRow(a, site, past) {
+  const f = past ? "" : ackForm(a.key, a);
+  return `<li>${dot(past ? "" : "known")}<div class="t"><b>${esc(a.what)}</b><small>${site ? esc(a.site) + " · " : ""}${esc(a.console)}${a.model ? " · " + esc(a.model) : ""}</small>${noteOf(a)}
+    <small>Acknowledged ${day(a.at)}${a.changed > a.at ? ", changed " + day(a.changed) : ""}${past ? ` · ${a.ended_why === "undone" ? "undone" : "no longer present"} ${day(a.ended)}` : a.review ? ` · ${a.due ? "review was due" : "comes back"} ${day(a.review)}` : " · no reminder"}</small>${f}</div>
+    ${past ? "" : nBtn("Edit") + `<button class="mini" data-nundo="${esc(a.key)}">Undo</button>`}</li>`;
+}
+const decList = (l, site, past) => `<ul class="dl">${l.map(a => decRow(a, site, past)).join("")}</ul>`;
+function ackedBlock(k, g) {
+  const l = (data.decisions || []).filter(a => a.group === k && !a.due && (!g || a.site === g.site));
+  return l.length ? `<details${g ? "" : " open"}><summary>Acknowledged (${l.length})</summary>${decList(l, !g)}</details>` : "";
 }
 const ex = g => g.consoles.map(c => c.extras || {});
 function wifiOf(g) {
@@ -215,6 +217,7 @@ function render() {
       [`${(data.alerts || {}).count7 || 0}`, Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? "alerts (7 d) · a channel is failing" : "alerts sent (7 d)", "alerts",
        Object.values((data.alerts || {}).channels || {}).some(c => c.failing) ? " bad" : ""]])
     .concat((data.tickets || []).length ? [[`${data.tickets.filter(t => t.open).length}`, "open tickets", "tickets", ""]] : [])
+    .concat((data.decisions || []).length || (data.decisions_past || []).length ? [[`${data.decisions.length}`, "acknowledged warnings", "decisions", ""]] : [])
     .concat(data.maintenance ? [[`${data.maintenance}`, "in maintenance", "maint", " mt"]] : [])
     .map(([b, s, k, cls]) => `<button class="tile click${cls}" data-open="${k}"><b>${b}</b><span>${s} ›</span></button>`).join("");
   const fl = [["all", "All sites"], ["attention", `Needs attention (${data.sites.filter(attention).length})`],
@@ -354,9 +357,9 @@ function healthBlock(g) {
 }
 function lifeBlock(g) {
   const l = lifecycle(g);
-  return l.length ? `<ul class="dl">${l.map(d => `<li>${dot("warn")}<div class="t"><b>${esc(d.name)}</b><small>${esc(d.model ? d.model + " · " : "")}${esc(d.why)}</small></div></li>`).join("")}</ul>
+  return l.length ? `<ul class="dl">${l.map(noticeRow).join("")}</ul>
     <p class="muted">Ubiquiti's list: <a href="https://help.ui.com/hc/en-us/articles/1500001268521" target="_blank" rel="noopener">Vintage and Legacy Products</a>.</p>`
-    : `<p class="muted">No end-of-life equipment found${g.consoles.some(c => c.owner) ? "" : " (only model names are visible on this console)"}.</p>`;
+    : `<p class="muted">${(g.notices || []).some(n => n.group === "life") ? "Nothing new." : "No end-of-life equipment found"}${g.consoles.some(c => c.owner) ? "" : " (only model names are visible on this console)"}</p>`;
 }
 function wifiBlock(g) {
   const x = wifiOf(g);
@@ -436,7 +439,9 @@ function consoleBlock(c) {
     ${apps.length ? `<small>Apps: ${apps.map(([a, s]) => `${esc(a)} ${s === "ok" ? "✓" : "⚠️ " + esc(s)}`).join(" · ")}</small>` : ""}
     ${c.wan ? `<small>Internet: ${esc(c.wan.isp)} ${c.wan.up ? "up" : "DOWN"}${c.wan.backup ? " · backup " + esc(c.wan.backup) : ""}</small>` : ""}</div></li></ul>`;
 }
+let panel = null;
 function openPanel(kind, el) {
+  panel = {kind, i: el && el.dataset.i, c: el && el.dataset.c, name: el && el.dataset.name}; nOpen = {};
   const g = el && el.dataset.i != null ? data.sites[+el.dataset.i] : null;
   let title = "", body = "";
   if (kind === "devices") {
@@ -457,6 +462,11 @@ function openPanel(kind, el) {
       ? `<h4>Clients (${data.sites.filter(g => g.client).length})</h4>${list(data.sites.filter(g => g.client))}
          <h4>Other monitored sites (${data.sites.filter(g => !g.client).length})</h4>${list(data.sites.filter(g => !g.client))}`
       : list(data.sites);
+  } else if (kind === "decisions") {
+    const d = data.decisions || [], past = data.decisions_past || [];
+    title = `Acknowledged: ${d.length}`;
+    body = `<p class="muted">Warnings you decided to live with, and why. They stay out of the lists and counts until their review date. If one gets worse, such as an old drive failing, it still shows and alerts.</p>
+      ${d.length ? decList(d, true) : `<p class="muted">None yet.</p>`}<h4>History</h4>${past.length ? decList(past, true, true) : `<p class="muted">Decisions you undo, and ones that no longer apply because the equipment was replaced or fixed, are kept here.</p>`}`;
   } else if (kind === "tickets") {
     const o = data.tickets.filter(t => t.open), c = data.tickets.filter(t => !t.open);
     title = `Atera tickets: ${o.length} open`;
@@ -504,13 +514,14 @@ function openPanel(kind, el) {
   } else if (kind === "health") {
     const ws = data.sites.filter(s => siteHealth(s).length);
     title = "Backups & health";
-    body = (ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4><ul class="dl">${siteHealth(s).map(x => `<li>${dot(x.lvl === "bad" ? "down" : "warn")}<div class="t">${esc(x.t)}<small>${esc(x.console)}</small></div></li>`).join("")}</ul>`).join("")
-      : `<p class="muted">Nothing to look at: backups are recent, batteries and recording drives are healthy.</p>`)
+    body = (ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4><ul class="dl">${siteHealth(s).map(noticeRow).join("")}</ul>`).join("")
+      : `<p class="muted">Nothing new to look at.</p>`) + ackedBlock("health")
       + `<p class="muted">Checked on consoles Butcher IT owns: cloud backup older than 14 days, UPS on battery or low, recording drives unhealthy or older than about 4.5 years.</p>`;
   } else if (kind === "lifecycle") {
     const ws = data.sites.filter(s => lifecycle(s).length);
     title = "End-of-life & blocked updates";
-    body = ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4>${lifeBlock(s)}`).join("") : `<p class="muted">No end-of-life equipment found.</p>`;
+    body = ws.length ? ws.map(s => `<h4><a href="#" class="lnk" data-open="site" data-i="${data.sites.indexOf(s)}">${esc(s.site)}</a></h4>${lifeBlock(s)}`).join("") : `<p class="muted">Nothing new to look at.</p>`;
+    body += ackedBlock("life");
   } else if (kind === "alerts") {
     const a = data.alerts || {recent: [], channels: {}}, mark = r => r === "sent" ? "✓" : r.startsWith("failed") ? "✗ " + r.slice(8) : r;
     title = `Alerts sent (${a.count7 || 0} in 7 days)`;
@@ -531,8 +542,8 @@ function openPanel(kind, el) {
       ${speedBlock(g)}
       <h4>Wi-Fi</h4>${wifiBlock(g)}
       ${camBlock(g)}${secBlock(g)}
-      <h4>Equipment lifecycle</h4>${lifeBlock(g)}
-      <h4>Backups & health</h4>${healthBlock(g)}${hbBlock(g)}${chgBlock(g)}
+      <h4>Equipment lifecycle</h4>${lifeBlock(g)}${ackedBlock("life", g)}
+      <h4>Backups & health</h4>${siteHealth(g).length ? `<ul class="dl">${siteHealth(g).map(noticeRow).join("")}</ul><h4>All readings</h4>` : ""}${healthBlock(g)}${ackedBlock("health", g)}${hbBlock(g)}${chgBlock(g)}
       <h4>Uptime</h4><div class="stats">${upl(g.uptime7, "7 days")}${upl(g.uptime30, "30 days")}${upl(g.uptime90, "90 days")}</div>
       <small class="muted">Measured by the monitor${u.measured_from ? " since " + when(u.measured_from) : ""}; periods before it started aren't counted.</small>
       <h4>Incidents, last 7 days</h4>${incList(data.incidents.filter(i => i.site === g.site))}${(data.tickets || []).some(t => t.site === g.site) ? `
@@ -575,6 +586,21 @@ $("q").addEventListener("input", render);
 document.addEventListener("click", async ev => {
   const fb = ev.target.closest("[data-filter]");
   if (fb) { filt = fb.dataset.filter; localStorage.setItem("ufm-filter", filt); render(); return; }
+  const nf = ev.target.closest("[data-nform]");
+  if (nf) { const f = $(nf.dataset.nform); f.hidden = !f.hidden; if (!f.hidden) f.querySelector("textarea").focus(); return; }
+  const ns = ev.target.closest("[data-nsave],[data-nundo]");
+  if (ns) {
+    const un = ns.hasAttribute("data-nundo"), f = un ? null : $(ns.dataset.nsave);
+    if (un && !confirm("Put this warning back on the list? Your note is kept in the history.")) return;
+    const body = un ? {key: ns.dataset.nundo} : {key: nOpen[ns.dataset.nsave], note: f.querySelector("textarea").value.trim(), months: +f.querySelector("select").value};
+    if (!un && !body.note) { alert("Add a note first, so you know later what was decided."); return; }
+    ns.disabled = true;
+    try { const r = await fetch(un ? "api/notice_undo" : "api/notice", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      if (!r.ok) { const j = await r.json().catch(() => ({})); alert("Not saved: " + (j.why || r.status)); ns.disabled = false; return; } }
+    catch (e) { alert("Couldn't reach the monitor: " + e); ns.disabled = false; return; }
+    const p = panel, y = $("drawer").scrollTop; await load();
+    openPanel(p.kind, {dataset: {i: p.i, c: p.c, name: p.name}}); $("drawer").scrollTop = y; return;
+  }
   const x = ev.target.closest("[data-approve],[data-dismiss],[data-speed],[data-atera],[data-upgrade],[data-cancel],[data-upall],[data-isp],[data-maint],[data-note],[data-ticket],[data-stage]");
   if (x) {
     let url, body, ask, reopen = x.closest("#drawer") ? () => { const gi = data.sites.findIndex(s => s.site === $("dtitle").textContent);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 (2026-12-31)
+- Acknowledge warnings under "backups & health" and "end-of-life & blocked", with a note about what was decided and an
+  optional date for it to come back (3, 6 or 12 months). They leave the lists, counts and "Needs attention".
+- "Acknowledged warnings" tile: every decision with its note and date, across all sites, plus a history of the ones
+  undone or no longer needed because the equipment was replaced.
+- Failures can't be acknowledged this way: an old drive you accepted still shows and alerts if it starts failing.
+
 ## 0.15.0 (2026-12-31)
 - Atera tickets on the page: the ones the monitor created, with their current status, priority and technician, each
   linked to Atera. Shown as a section and a tile at the top, a chip on the site's card and a list in its panel.

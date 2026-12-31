@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from actions import STAGES, TICKET_DAYS, TICKET_SQL, is_client, staged_key, tickets as ticket_list
+import notices
 
 log = logging.getLogger("web")
 ALLOWED = {"172.30.32.2", "127.0.0.1", "::1"}
@@ -205,7 +206,7 @@ class Status:
             except sqlite3.OperationalError:
                 isp_rows = []
             meta = {r[0]: json.loads(r[1]) for r in db.execute(
-                "SELECT k, v FROM meta WHERE k IN ('maintenance', 'site_notes', 'client_view', 'atera_state')")}
+                "SELECT k, v FROM meta WHERE k IN ('maintenance', 'site_notes', 'client_view', 'atera_state', 'notice_acks', 'notice_history')")}
             ipchg = {r[0].split(":", 1)[1]: json.loads(r[1]) for r in db.execute(
                 "SELECT k, v FROM meta WHERE k LIKE 'public_ip_changed:%'")}
             try:
@@ -227,6 +228,7 @@ class Status:
         maint = {s: v for s, v in (meta.get("maintenance") or {}).items() if (v.get("until") or 0) > now}
         notes = meta.get("site_notes") or {}
         cview = meta.get("client_view") or {}
+        nacks = meta.get("notice_acks") or {}
         isp_by_host: dict = {}
         for r in isp_rows:
             isp_by_host.setdefault(r["host_id"], []).append(r)
@@ -257,6 +259,14 @@ class Status:
             g["maintenance"] = maint.get(g["site"])
             g["note"] = notes.get(g["site"]) or ""
             g["tickets"] = sum(1 for t in tix if t["open"] and t["site"] == g["site"])
+            g["notices"] = []
+            for n in notices.items(g, self.m.health, now):
+                if n["staged"]:
+                    continue
+                a = nacks.get(n["key"])
+                n["ack"], n["due"] = a, bool(a and notices.due(a, now))
+                n["open"] = not a or n["due"] or n["lvl"] == "bad"
+                g["notices"].append(n)
             g["ticket_console"] = next((c["name"] for c in g["consoles"] if is_client(self.m.o, c["name"])), None)
             g["client_view"] = _client_view(cview, g)
             g["scheduled"] = [s for s in sched if s["console"] in {c["name"] for c in g["consoles"]}]
@@ -298,6 +308,9 @@ class Status:
                 "sites": groups, "incidents": inc, "clients_set": bool(self.m.o.get("client_sites")),
                 "atera": bool((self.m.o.get("atera_api_key") or "").strip()),
                 "tickets": tix,
+                "decisions": sorted(({**a, "site": site_of.get(a["console"], a["site"]), "due": notices.due(a, now)}
+                                     for a in nacks.values()), key=lambda a: -a["changed"]),
+                "decisions_past": (meta.get("notice_history") or [])[::-1],
                 "ticket_requests": [a for a in acts if a["kind"] == "atera_new" and a["status"] == "proposed"
                                     and (a["expires"] or 0) > now],
                 "actions": [a for a in acts if a["status"] not in ("proposed", "expired")][:30],
@@ -461,6 +474,32 @@ def serve(monitor, port: int = 8099, host: str = "0.0.0.0", token: str | None = 
                 st.db.close()
                 log.info("Status of %s: %s", con["name"], stage)
                 return self._send(200, b'{"ok": true}', "application/json")
+            if path.endswith(("/api/notice", "/api/notice_undo")):
+                from store import Store
+                now, key = time.time(), str(body.get("key") or "")
+                st = Store(monitor.db_path)
+                try:
+                    if path.endswith("/api/notice_undo"):
+                        ok = notices.undo(st, key, now)
+                        return self._send(200 if ok else 404, json.dumps({"ok": ok, "why": None if ok else "not acknowledged"}).encode(),
+                                          "application/json")
+                    n = next((n for g in groups.values() for n in notices.items(g, monitor.health, now) if n["key"] == key), None)
+                    why = None
+                    if not n:
+                        why = "that notice is gone; reload the page"
+                    elif n["lvl"] != "warn":
+                        why = "that's a failure, not a warning, so it can't be acknowledged here"
+                    elif not str(body.get("note") or "").strip():
+                        why = "add a note so you know later what was decided"
+                    elif body.get("months") not in (*notices.REVIEW_MONTHS, notices.KEEP):
+                        why = "unknown reminder"
+                    if why:
+                        return self._send(409, json.dumps({"ok": False, "why": why}).encode(), "application/json")
+                    notices.acknowledge(st, n, body["note"], body["months"], now)
+                    log.info("Notice acknowledged at %s: %s", n["site"], notices.label(n))
+                    return self._send(200, b'{"ok": true}', "application/json")
+                finally:
+                    st.db.close()
             if path.endswith("/api/site_note"):
                 site = body.get("site")
                 if site not in groups:

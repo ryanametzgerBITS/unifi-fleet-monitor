@@ -158,6 +158,11 @@ Problems that were already open before the update stay as they are, and a device
 - **Backups & health.** A tile and a site section, for consoles Butcher IT owns: cloud backup age (flagged after
   14 days or none on record), UPS battery and runtime, recording drives (health, bad sectors, age; flagged past
   about 40,000 hours).
+- **Acknowledging warnings.** Under "backups & health" and "end-of-life & blocked", **Acknowledge** takes a warning off
+  the lists and counts and files it with your note and, if you like, a date for it to come back. The
+  **acknowledged warnings** tile lists every decision, with a history of finished ones (undone, or gone for a day
+  because the equipment was replaced). Failures can't be acknowledged there: an unhealthy drive or a UPS on battery
+  always shows. Stored with the monitor's data, so it's part of Home Assistant's backups of the add-on.
 - **Atera links.** A problem that opened an Atera ticket links to it.
 - **Atera tickets.** Lists the tickets the monitor created (outages and planned work, not the test ones) with the
   status read from Atera every 10 minutes. Tickets made elsewhere in Atera aren't shown.
