@@ -282,9 +282,10 @@ class Monitor:
         """Hourly internet figures (response time, packet loss, downtime) for each site's main line, kept 100 days
         for the status page's internet view. Site Manager reports every WAN as wan, wan2, ...; the main line is
         the one the console summary picked (failover priority 1 or the site's primary_wan setting)."""
-        first = not self.store.get_meta("isp_hourly_loaded", False)
+        # The hourly figures can only be asked for 7 or 30 days at a time: 30 to start or to fill a gap, otherwise 7.
+        duration = "7d" if self.store.last_isp_hour() > time.time() - 6 * 86400 else "30d"
         try:
-            rows = self.api.get_all("/ea/isp-metrics/1h", {"duration": "30d" if first else "24h"})
+            rows = self.api.get_all("/ea/isp-metrics/1h", {"duration": duration})
         except Exception as e:  # noqa: BLE001
             log.warning("Hourly internet figures unavailable: %s", e)
             return
@@ -304,7 +305,7 @@ class Monitor:
                 self.store.save_isp_hour(hid, ts, w.get("avgLatency"), w.get("maxLatency"), w.get("packetLoss"),
                                          w.get("downtime"))
                 n += 1
-        self.store.set_meta("isp_hourly_loaded", True)
+        self.store.prune_isp(time.time())
         self.store.commit()
         log.info("Hourly internet figures: %d hours saved for %d sites", n, len(rows))
 

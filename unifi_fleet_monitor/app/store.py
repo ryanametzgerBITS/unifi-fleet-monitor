@@ -123,7 +123,13 @@ class Store:
     def save_isp_hour(self, hid: str, ts: float, latency, max_latency, loss, down_s) -> None:
         self.db.execute("INSERT OR REPLACE INTO isp_hourly VALUES (?,?,?,?,?,?)",
                         (hid, ts, latency, max_latency, loss, down_s))
-        self.db.execute("DELETE FROM isp_hourly WHERE ts < ?", (ts - 100 * 86400,))
+
+    def last_isp_hour(self) -> float:
+        """Time of the newest hourly internet figure, 0 when there are none."""
+        return self.db.execute("SELECT MAX(ts) FROM isp_hourly").fetchone()[0] or 0
+
+    def prune_isp(self, now: float) -> None:
+        self.db.execute("DELETE FROM isp_hourly WHERE ts < ?", (now - 100 * 86400,))
 
     def commit(self) -> None:
         self.db.commit()

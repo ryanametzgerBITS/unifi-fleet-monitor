@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1 (2027-01-01)
+- Fixed: the Internet figures on the page (response time, packet loss, downtime) stopped updating after the first load,
+  because the hourly refresh asked for a period UniFi doesn't accept. The missing days are filled in after the update.
+
 ## 0.16.0 (2026-12-31)
 - Acknowledge warnings under "backups & health" and "end-of-life & blocked", with a note about what was decided and an
   optional date for it to come back (3, 6 or 12 months). They leave the lists, counts and "Needs attention".
